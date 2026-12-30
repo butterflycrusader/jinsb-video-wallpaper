@@ -1,0 +1,47 @@
+# Video Wallpaper
+
+A tweak for [jinsb](https://github.com/34306/jinsb) (iOS 27.0 - 27.2.1, iPhone Duo included): a video plays as the
+wallpaper, behind the home screen's icons, on the lock screen, or both.
+
+`source/` is the source; every push builds it into `public/`, which is what the app reads.
+
+## Add it to jinsb
+
+1. Open jinsb, go to **Sources**, tap **+** and add this address:
+
+       https://raw.githubusercontent.com/butterflycrusader/jinsb-video-wallpaper/main/public/repo.json
+
+2. Install **Video Wallpaper** from that source and turn it on in the **Tweaks** tab. Tap **Inject** (the tweak runs
+   while jinsb is open in the background).
+3. In the tweak's settings:
+   - **Video URL or file path**: a short looping video (`.mp4` or `.mov`) as an `https://` address, or a path on the
+     phone starting with `/` that SpringBoard can read.
+   - **Show the video on**: Home Screen (default), Lock Screen, or Home and Lock Screen.
+   - **How the video fills the screen**: Fill (crop) or Fit (letterbox).
+   - **Darken the video (%)**: a black layer over the video, 0 - 80.
+   - **Play the video's sound**: off by default.
+
+## How it works
+
+- **Home Screen**: the video view is put right above SpringBoard's wallpaper view, found as a view near the home
+  screen whose class name has `Wallpaper` or `Poster` in it and that covers the screen. When no such view is found,
+  the video goes directly behind the home screen (behind the view that holds the icons).
+- **Lock Screen**: the video goes into SpringBoard's wallpaper window, the window at a negative window level below
+  the lock screen's own views, in front of the wallpaper.
+- **Loop**: the player is told not to pause at the end, and a timer seeks to the start just before the video ends.
+  A script cannot hand a block to SpringBoard, so `AVPlayerLooper` and the player's end notification are out.
+- The video keeps decoding while jinsb runs: switch the tweak off in the Tweaks tab or close jinsb to stop it.
+
+## If the video does not show
+
+Turn on **Log SpringBoard's view tree (for problems)** in the tweak's settings, then open the **Log** tab of jinsb.
+The log says:
+
+- what the player is doing (`video ready`, `video failed` with the error, or that `AVPlayer` is not loaded),
+- where the video view was placed (`video view home above PBUIWallpaperView`, `behind SBRootFolderView`, ...),
+- and the home screen's view tree: window classes with their window levels, then the views with their classes,
+  frames and whether they are hidden.
+
+## Licence
+
+`tools/make_source.py` is from [34306/jinsb](https://github.com/34306/jinsb) (GPL-3.0), unchanged.
