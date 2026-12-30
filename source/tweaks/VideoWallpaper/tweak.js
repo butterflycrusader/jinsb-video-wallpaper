@@ -6,6 +6,10 @@
 //                screen); otherwise it goes directly behind the home screen. The icons stay on top either way.
 //   Lock Screen  The video view goes into SpringBoard's wallpaper window (the window below the lock screen, at a
 //                negative window level) in front of the wallpaper.
+// Where the video comes from
+//   A link or a path, or Photos: the Photos library keeps its videos as files of its own in the folder
+//   /var/mobile/Media/DCIM (<number>APPLE folders), which SpringBoard can read (it puts screenshots there). The
+//   script looks the videos up there, newest first, or the one whose file name holds the text given in the settings.
 // Playing  The player is told not to pause at the end, and a timer seeks to the start just before the video ends.
 //          (A script cannot hand a block to SpringBoard, so AVPlayerLooper and the player's end notification are
 //          out.) The video keeps playing until the tweak is switched off or jinsb lets go of SpringBoard: video
@@ -13,10 +17,12 @@
 // Settings  package.json; read with pref(), changed with onPrefs().
 const HOME = 'Home Screen', LOCK = 'Lock Screen', BOTH = 'Home and Lock Screen';
 const FIT = 'Fit (letterbox)';
+const LINK = 'From a link or path';
 
 let on = true;
 let targets = [], scannedAt = 0, dirty = true;
 let slots = [], playerKey = null, debugWas = false;
+let scanKey = null, scanAt = 0, scanHits = [];
 let said = {};
 
 function say(key, ...a) { if (said[key]) return; said[key] = true; log(...a); }
@@ -108,20 +114,65 @@ function placeLock(slot, win) {
   catch (e) { return 'nowhere (' + e + ')'; }
 }
 
-// ---------------- the player ----------------
-function videoURL() {
-  const s = String(pref('url') || '').trim();
-  if (!s) return null;
+// ---------------- the video: a link, a path, or a video from Photos ----------------
+function isVideoName(n) {
+  const l = String(n).toLowerCase();
+  return l.endsWith('.mov') || l.endsWith('.mp4') || l.endsWith('.m4v');
+}
+function listDir(fm, dir) {
+  try { const a = fm.contentsOfDirectoryAtPath_error_(dir, 0); return a || null; } catch (e) { return null; }
+}
+// the newest video in the Photos library, or the one whose file name holds `want` (empty: the newest)
+function findPhotosVideo(want) {
+  const fm = cls('NSFileManager').defaultManager();
+  if (!fm) { say('nofm', 'Photos: SpringBoard has no file manager'); return ''; }
+  let best = '', bestWhen = -1, seen = 0;
+  for (const root of ['/var/mobile/Media/DCIM', '/private/var/mobile/Media/DCIM']) {
+    const top = listDir(fm, root);
+    if (!top) { if (root.indexOf('/private/') < 0) say('nodcim', 'Photos: cannot read', root); continue; }
+    for (const folder of top) {
+      if (!/^[0-9]+APPLE$/.test(folder) && !/^[0-9]+$/.test(folder)) continue;
+      const base = root + '/' + folder;
+      const list = listDir(fm, base) || [];
+      for (const n of list) {
+        if (!isVideoName(n)) continue;
+        if (want && String(n).toLowerCase().indexOf(want) < 0) continue;
+        seen++;
+        const path = base + '/' + n;
+        let when = 0;
+        try {
+          const attrs = fm.attributesOfItemAtPath_error_(path, 0);
+          if (attrs && attrs.NSFileModificationDate) when = Number(attrs.NSFileModificationDate.timeIntervalSince1970()) || 0;
+        } catch (e) { }
+        if (when >= bestWhen) { bestWhen = when; best = path; }
+      }
+    }
+    if (best) break;         // the second root is the same folder by its other name
+  }
+  if (best) { log('Photos:', seen, 'video(s) looked at, using', best); return best; }
+  say('photonone:' + want, 'Photos: no video found', want ? 'with "' + want + '" in its name' : '', seen ? '' : '(or the Photos folder could not be read)');
+  return '';
+}
+// what to play: an https URL, or a path; '' = nothing (and it has been said in the log)
+function chosenVideo() {
+  const source = String(pref('source') || LINK);
+  if (source === LINK) return String(pref('url') || '').trim();
+  const want = String(pref('name') || '').trim().toLowerCase();
+  const key = source + '|' + want;
+  if (key !== scanKey || Date.now() - scanAt > 20000) { scanKey = key; scanAt = Date.now(); scanHits = [findPhotosVideo(want)]; }
+  return scanHits[0] || '';
+}
+function videoURL(s) {
   try {
     if (s.indexOf('://') >= 0) return cls('NSURL').URLWithString_(s);
     let ok = false;
     try { ok = cls('NSFileManager').defaultManager().fileExistsAtPath_(s) === true; } catch (e) { }
-    if (!ok) say('nofile', 'video file not found:', s);
+    if (!ok) say('nofile:' + s, 'video file not found:', s);
     return cls('NSURL').fileURLWithPath_(s);
   } catch (e) { say('url', 'not a usable video URL or path:', e); return null; }
 }
-function makePlayer() {
-  const url = videoURL(); if (!url) return null;
+function makePlayer(v) {
+  const url = videoURL(v); if (!url) return null;
   let p = null;
   try { p = cls('AVPlayer').alloc().initWithURL_(url); } catch (e) { say('init', 'AVPlayer:', e); return null; }
   if (!p) return null;
@@ -165,7 +216,7 @@ function dumpTree(v, depth, maxDepth, budget) {
   try { hid = v.isHidden(); } catch (e) { }
   try { alpha = v.alpha(); } catch (e) { }
   try { subs = (v.subviews() || []).length; } catch (e) { }
-  log('tree', '                '.slice(0, depth * 2) + clsName(v), rectText(f), hid ? 'hidden' : 'shown', 'alpha', alpha, 'subviews', subs);
+  log('tree', ' '.slice(0, depth * 2) + clsName(v), rectText(f), hid ? 'hidden' : 'shown', 'alpha', alpha, 'subviews', subs);
   if (depth === maxDepth) return;
   let kids = []; try { kids = v.subviews() || []; } catch (e) { return; }
   for (const k of kids) dumpTree(k, depth + 1, maxDepth, budget);
@@ -185,13 +236,18 @@ function dump() {
     dumpTree(t.win, 0, 2, { n: 70 });
     if (t.kind === 'home' && t.anchor) dumpTree(t.anchor, 0, 4, { n: 90 });
   }
+  log('tree photos:', findPhotosVideo('') || 'none');
 }
 
 // ---------------- apply ----------------
 function apply() {
   if (!on) { teardown(); return; }
-  const url = String(pref('url') || '').trim();
-  if (!url) { say('nourl', 'no video set yet: put a URL or a file path in the settings'); teardown(); return; }
+  const video = chosenVideo();
+  if (!video) {
+    say('novideo:' + String(pref('source') || LINK), 'no video yet: choose one in the settings');
+    teardown();
+    return;
+  }
   if (!cls('AVPlayer') || !cls('AVPlayerLayer')) {
     say('noav', 'AVPlayer / AVPlayerLayer are not loaded in SpringBoard: no video can play');
     return;
@@ -211,7 +267,7 @@ function apply() {
       slots.splice(slots.indexOf(s), 1);
     }
   }
-  const key = url + '|' + (pref('sound') ? '1' : '0');
+  const key = video + '|' + (pref('sound') ? '1' : '0');
   if (key !== playerKey) { for (const s of slots) dropPlayer(s); playerKey = key; }
 
   for (const t of targets) {
@@ -222,7 +278,7 @@ function apply() {
       if (s.said !== s.placed) { s.said = s.placed; log('video view', t.kind, s.placed); }
     }
     if (!s.player) {
-      s.player = makePlayer();
+      s.player = makePlayer(video);
       if (s.player) {
         try { whenGone(s.player, 'setRate:', 0); } catch (e) { }
         try { s.layer.setPlayer_(s.player); } catch (e) { say('setplayer', 'setPlayer:', e); }
@@ -261,5 +317,5 @@ every(0.25, () => {
 
 apply();
 every(3, apply);
-onPrefs(apply);
+onPrefs(() => { scanAt = 0; apply(); });
 onSwitch(state => { on = state; apply(); });

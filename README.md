@@ -15,8 +15,12 @@ works as it is); `.github/workflows/build.yml` would also build `source/` into t
 2. Install **Video Wallpaper** from that source and turn it on in the **Tweaks** tab. Tap **Inject** (the tweak runs
    while jinsb is open in the background).
 3. In the tweak's settings:
+   - **Where the video comes from**: `From a link or path` (the default), `From Photos: newest video`, or
+     `From Photos: by name`.
    - **Video URL or file path**: a short looping video (`.mp4` or `.mov`) as an `https://` address, or a path on the
-     phone starting with `/` that SpringBoard can read.
+     phone starting with `/` that SpringBoard can read (used by `From a link or path`).
+   - **Photos video name (part of its name)**: used by `From Photos: by name`; a video's file name in Photos looks
+     like `IMG_0123`. Empty means the newest video.
    - **Show the video on**: Home Screen (default), Lock Screen, or Home and Lock Screen.
    - **How the video fills the screen**: Fill (crop) or Fit (letterbox).
    - **Darken the video (%)**: a black layer over the video, 0 - 80.
@@ -29,6 +33,10 @@ works as it is); `.github/workflows/build.yml` would also build `source/` into t
   the video goes directly behind the home screen (behind the view that holds the icons).
 - **Lock Screen**: the video goes into SpringBoard's wallpaper window, the window at a negative window level below
   the lock screen's own views, in front of the wallpaper.
+- **From Photos**: the Photos library keeps its videos as files in `/var/mobile/Media/DCIM/<number>APPLE/` (the
+  folder SpringBoard itself saves screenshots into). The tweak lists the videos there and takes the newest one, or
+  the one whose file name contains the text from the settings, and plays that file. Videos kept only in iCloud, not
+  on the phone, are not in that folder.
 - **Loop**: the player is told not to pause at the end, and a timer seeks to the start just before the video ends.
   A script cannot hand a block to SpringBoard, so `AVPlayerLooper` and the player's end notification are out.
 - The video keeps decoding while jinsb runs: switch the tweak off in the Tweaks tab or close jinsb to stop it.
