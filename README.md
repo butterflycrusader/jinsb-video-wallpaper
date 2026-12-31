@@ -3,8 +3,8 @@
 A tweak for [jinsb](https://github.com/34306/jinsb) (iOS 27.0 - 27.2.1, iPhone Duo included): a video plays as the
 wallpaper, behind the home screen's icons, on the lock screen, or both.
 
-`source/` is the source. `public/repo.json` is the source built into one file (committed directly, so the address below
-works as it is); `.github/workflows/build.yml` would also build `source/` into the split form in `public/`.
+`source/` is the source. The "Build the source" workflow builds it into `public/` (a `repo.json` and a package file per
+tweak) and commits that, which is what the app reads.
 
 ## Add it to jinsb
 
