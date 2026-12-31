@@ -150,7 +150,7 @@ function findPhotosVideo(want) {
     if (best) break;         // the second root is the same folder by its other name
   }
   if (best) { log('Photos:', seen, 'video(s) looked at, using', best); return best; }
-  say('photonone:' + want, 'Photos: no video found', want ? 'with "' + want + '" in its name' : '', seen ? '' : '(or the Photos folder could not be read)');
+  say('photonone:' + want, 'Photos: no video found', want ? 'with ' + want + ' in its name' : '', seen ? '' : '(or the Photos folder could not be read)');
   return '';
 }
 // what to play: an https URL, or a path; '' = nothing (and it has been said in the log)
