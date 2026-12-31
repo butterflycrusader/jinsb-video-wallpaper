@@ -12,12 +12,14 @@
 //   /var/mobile/Media/DCIM (<number>APPLE folders), which SpringBoard can read.
 //   The picker cannot be handed a block or a delegate class made by a script. So the delegate is an object of a
 //   class SpringBoard hardly uses, with three of its methods hooked: it says it answers picker:didFinishPicking:,
-//   gives a signature for it, and receives it in its forwardInvocation:. The picked video is found again by the
-//   name of its file (the picker's suggestedName) in the Photos folder, and the choice is kept in SpringBoard's
-//   own settings.
+//   gives a signature for it, and receives it in its forwardInvocation:. A script cannot read the arguments out of
+//   that NSInvocation, so the invocation is sent on, with the selector of -[NSUserDefaults setObject:forKey:], to
+//   SpringBoard's user defaults, where a hook on that method hands its two objects (the picker and its results) to
+//   the script. The picked video is found again by the name of its file (the picker's suggestedName) in the Photos
+//   folder, and the choice is kept in SpringBoard's own settings.
 //   Note: jinsb's script runtime treats the names in RLLocalClasses.h (NSValue, NSData, NSMethodSignature, NSURL,
-//   NSString, ...) as classes of the jinsb app, not of SpringBoard. Objects of those kinds that SpringBoard must
-//   own are asked from SpringBoard itself here (see sb* below).
+//   NSString, ...) as classes of the jinsb app, not of SpringBoard. Classes SpringBoard itself must work with are
+//   asked from SpringBoard here (see sbClass below).
 // Playing  The player is told not to pause at the end, and a timer seeks to the start just before the video ends.
 //          The video keeps playing until the tweak is switched off or jinsb lets go of SpringBoard.
 // Settings  package.json; read with pref(), changed with onPrefs().
@@ -34,7 +36,9 @@ let scanKey = null, scanAt = 0, scanHits = [];
 let chosenPath = null, chosenRead = false;
 let pickerUp = false, pickerObj = null, pickerWindow = null, pickerVC = null;
 let delegateObj = null, delegateTried = '', rechooseWas = false, autoPickerDone = false;
-let sbSig = null, sbURLClass = null, sbDataClass = null, argBox = null;
+let sbSig = null, sbURLClass = null;
+let echoOn = false, echoTried = false, catching = false, caught = null;
+const sbClasses = {};
 let said = {};
 
 function say(key, ...a) { if (said[key]) return; said[key] = true; log(...a); }
@@ -291,65 +295,54 @@ function ensurePhotosUI() {
   }
   return !!cls('PHPickerViewController');
 }
-// SpringBoard-made NSData and NSValue, for reading the picker's results out of its NSInvocation
-function sbData() {
-  if (!sbDataClass) {
-    const d = cls('NSKeyedArchiver').archivedDataWithRootObject_('x');
-    sbDataClass = d.class();
-  }
-  return sbDataClass;
-}
-function hexOf(data) {
-  let s = '';
-  try { s = String(data); } catch (e) { }
-  let i = s.indexOf('bytes = 0x');
-  if (i >= 0) i += 10;
-  else { i = s.indexOf('<'); if (i < 0) return ''; i += 1; }
-  let out = '';
-  const hex = '0123456789abcdefABCDEF';
-  while (i < s.length) {
-    const c = s[i];
-    if (hex.indexOf(c) >= 0) out += c;
-    else if (c !== ' ') break;
-    i++;
-  }
-  return out;
-}
-// the object at a pointer, made into a proxy by SpringBoard
-function pointed(ptr) {
+// a class of SpringBoard itself, also one whose name jinsb keeps local (NSMethodSignature, NSValue, ...)
+function sbClass(name) {
+  if (sbClasses[name]) return sbClasses[name];
   try {
-    if (!argBox) return null;
-    const v = argBox.class().valueWithPointer_(ptr);
-    if (!v) return null;
-    try { const o = v.nonretainedObjectValue(); if (o) return o; } catch (e) { }
-    try { const o = v.valueForKey_('nonretainedObjectValue'); if (o) return o; } catch (e) { }
-  } catch (e) { log('picker: pointer to object:', e); }
+    const b = cls('NSBundle').mainBundle();
+    const k = b ? b.classNamed_(name) : null;
+    if (k) { sbClasses[name] = k; return k; }
+    log('SpringBoard has no class', name);
+  } catch (e) { log('SpringBoard class', name + ':', e); }
   return null;
 }
-// the arguments of an NSInvocation, as the pointer to its argument frame (KVC on its _arguments ivar)
-function invocationArgs(inv) {
-  for (const key of ['arguments', '_arguments']) {
-    try { const b = inv.valueForKey_(key); if (b) { log('picker: arguments box', clsName(b)); return b; } } catch (e) { }
-  }
-  return null;
-}
-// the pointer at arguments + offset, read by SpringBoard
-function argPointer(off) {
-  try {
-    const base = argBox.pointerValue();
-    if (!base) return 0;
-    const d = sbData().dataWithBytes_length_(base + off, 8);
-    const hex = hexOf(d);
-    if (hex.length < 16) { log('picker: bytes at', off, ':', String(d).slice(0, 90)); return 0; }
-    return parseInt(hex.slice(0, 8), 16) * 4294967296 + parseInt(hex.slice(8, 16), 16);
-  } catch (e) { log('picker: argument pointer:', e); return 0; }
-}
-// the picker's signature: the same shape as picker:didFinishPicking: (void, two objects), taken from a method SpringBoard has
+// the picker's signature: the same shape as picker:didFinishPicking: (void, two objects), made by SpringBoard
 function pickerSignature() {
   if (sbSig) return sbSig;
-  try { sbSig = cls('NSNotificationCenter').defaultCenter().methodSignatureForSelector_('postNotificationName:object:'); }
-  catch (e) { log('picker: signature:', e); }
+  try {
+    const k = sbClass('NSMethodSignature');
+    if (k) sbSig = k.signatureWithObjCTypes_('v@:@@');
+    if (!sbSig) log('picker: SpringBoard made no signature');
+  } catch (e) { log('picker: signature:', e); }
   return sbSig;
+}
+// SpringBoard's user defaults: the object the picker's results are sent through (see picked below)
+function defaultsObject() {
+  try { return cls('NSUserDefaults').standardUserDefaults(); } catch (e) { log('picker: defaults:', e); return null; }
+}
+// The choice the picker made comes in the arguments of picker:didFinishPicking:, which a script cannot read out of
+// its NSInvocation. So the NSInvocation is sent again, as -[NSUserDefaults setObject:forKey:], to the user defaults:
+// the hook below receives its two objects (the picker and its results) and keeps the second one.
+function installEcho() {
+  if (echoTried) return echoOn;
+  echoTried = true;
+  const d = defaultsObject();
+  const names = [];
+  if (d) { try { const n = clsName(d); if (n && n !== '?') names.push(n); } catch (e) { } }
+  if (names.indexOf('NSUserDefaults') < 0) names.push('NSUserDefaults');
+  for (const n of names) {
+    let ok = false;
+    try {
+      ok = hook(n, 'setObject:forKey:', (self, orig, value, key) => {
+        if (catching) { catching = false; caught = key; return 0; }
+        return orig();
+      });
+    } catch (e) { log('picker: hook on', n, e); }
+    if (ok) { echoOn = true; log('picker: the choice comes back through -[' + n + ' setObject:forKey:]'); return true; }
+    log('picker:', n, 'has no setObject:forKey: to hook');
+  }
+  log('picker: no method to carry the choice back');
+  return false;
 }
 function closePicker() {
   if (pickerObj) { try { pickerObj.dismissViewControllerAnimated_completion_(true, null); } catch (e) { say('dismiss', 'picker: dismiss:', e); } }
@@ -358,34 +351,34 @@ function closePicker() {
 function picked(inv) {
   log('picker: a choice came back');
   let name = '';
+  caught = null; catching = true;
   try {
-    argBox = invocationArgs(inv);
-    let results = null;
-    if (argBox) {
-      for (const off of [24, 16, 32]) {
-        const ptr = argPointer(off);
-        if (!ptr) continue;
-        const o = pointed(ptr);
-        if (!o) continue;
-        const c = o.count();
-        if (typeof c === 'number') { log('picker: results at offset', off, 'count', c); results = o; break; }
-      }
+    const d = defaultsObject();
+    if (!installEcho() || !d) catching = false;
+    else {
+      inv.setSelector_('setObject:forKey:');
+      inv.invokeWithTarget_(d);
     }
-    if (results) {
-      const n = Number(results.count());
+    if (catching) { catching = false; log('picker: the hook did not see the choice'); }
+  } catch (e) { catching = false; log('picker: sending the choice to the hook:', e); }
+  let results = caught; caught = null;
+  try {
+    if (results && results.length !== undefined) {
+      const n = Number(results.length);
+      log('picker: results', n);
       if (n > 0) {
-        const res = results.firstObject();
-        const prov = res.itemProvider();
-        try { name = String(prov.suggestedName() || ''); } catch (e) { say('suggested', 'picker: suggestedName:', e); }
-        log('picker: name', name);
-        try { log('picker: asset', String(res.assetIdentifier() || '')); } catch (e) { }
-        try {
-          const types = prov.registeredTypeIdentifiers();
-          const tc = types && types.count ? Number(types.count()) : 0;
-          log('picker: types', tc, tc > 0 ? String(types.firstObject()) : '');
-        } catch (e) { }
+        const res = results[0];
+        if (res) {
+          try {
+            const prov = res.itemProvider();
+            try { name = String(prov.suggestedName() || ''); } catch (e) { say('suggested', 'picker: suggestedName:', e); }
+          } catch (e) { say('provider', 'picker: itemProvider:', e); }
+          log('picker: name', name);
+          try { log('picker: asset', String(res.assetIdentifier() || '')); } catch (e) { }
+        }
       } else log('picker: nothing was picked');
-    } else log('picker: results not read');
+    } else if (results) log('picker: the results are not a list:', clsName(results));
+    else log('picker: no results came back');
   } catch (e) { log('picker: reading the choice:', e); }
   closePicker();
   if (name) {
@@ -451,6 +444,7 @@ function presentPicker() {
   log('picker: PhotosUI is there');
   const d = delegateFor(); if (!d) { say('nodelegate', 'picker: no class could act as the delegate'); return; }
   log('picker: delegate is', clsName(d));
+  if (!installEcho()) say('noecho', 'picker: the choice cannot be read back');
   let picker = null;
   try {
     const cfg = cls('PHPickerConfiguration').alloc().init();
