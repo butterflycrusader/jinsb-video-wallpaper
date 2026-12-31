@@ -15,8 +15,9 @@ works as it is); `.github/workflows/build.yml` would also build `source/` into t
 2. Install **Video Wallpaper** from that source and turn it on in the **Tweaks** tab. Tap **Inject** (the tweak runs
    while jinsb is open in the background).
 3. In the tweak's settings:
-   - **Where the video comes from**: `From a link or path` (the default), `From Photos: newest video`, or
-     `From Photos: by name`.
+   - **Where the video comes from**: `From a link or path` (the default), `Pick from Photos` (the Apple photos picker),
+     `From Photos: newest video`, or `From Photos: by name`.
+   - **Show the Photos picker**: turn it off and on to open the picker again and pick another video.
    - **Video URL or file path**: a short looping video (`.mp4` or `.mov`) as an `https://` address, or a path on the
      phone starting with `/` that SpringBoard can read (used by `From a link or path`).
    - **Photos video name (part of its name)**: used by `From Photos: by name`; a video's file name in Photos looks
@@ -33,6 +34,10 @@ works as it is); `.github/workflows/build.yml` would also build `source/` into t
   the video goes directly behind the home screen (behind the view that holds the icons).
 - **Lock Screen**: the video goes into SpringBoard's wallpaper window, the window at a negative window level below
   the lock screen's own views, in front of the wallpaper.
+- **Pick from Photos**: shows the Apple photos picker (`PHPickerViewController`, videos only). A script cannot make a
+  delegate class in SpringBoard, so the delegate is an object of a class SpringBoard hardly uses, hooked in
+  `respondsToSelector:`, `methodSignatureForSelector:` and `forwardInvocation:`; the video it picks is found again by
+  its file name (`suggestedName`) in the Photos folder, and remembered in SpringBoard's caches folder.
 - **From Photos**: the Photos library keeps its videos as files in `/var/mobile/Media/DCIM/<number>APPLE/` (the
   folder SpringBoard itself saves screenshots into). The tweak lists the videos there and takes the newest one, or
   the one whose file name contains the text from the settings, and plays that file. Videos kept only in iCloud, not

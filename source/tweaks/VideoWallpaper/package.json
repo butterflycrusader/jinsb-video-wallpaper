@@ -1,12 +1,13 @@
 {
   "id": "com.butterflycrusader.videowallpaper",
   "name": "Video Wallpaper",
-  "version": "1.1",
+  "version": "1.2",
   "author": "butterflycrusader",
   "section": "Wallpaper",
   "description": "Plays a video as the wallpaper: behind the home screen icons, on the lock screen, or both.",
   "prefs": [
-    { "key": "source", "title": "Where the video comes from", "kind": "choice", "default": "From a link or path", "options": ["From a link or path", "From Photos: newest video", "From Photos: by name"] },
+    { "key": "source", "title": "Where the video comes from", "kind": "choice", "default": "From a link or path", "options": ["From a link or path", "Pick from Photos", "From Photos: newest video", "From Photos: by name"] },
+    { "key": "rechoose", "title": "Show the Photos picker", "kind": "switch", "default": false },
     { "key": "url", "title": "Video URL or file path", "kind": "text", "default": "" },
     { "key": "name", "title": "Photos video name (part of its name)", "kind": "text", "default": "" },
     { "key": "where", "title": "Show the video on", "kind": "choice", "default": "Home Screen", "options": ["Home Screen", "Lock Screen", "Home and Lock Screen"] },
@@ -14,6 +15,6 @@
     { "key": "dim", "title": "Darken the video (%)", "kind": "slider", "default": 25, "min": 0, "max": 80, "step": 5 },
     { "key": "sound", "title": "Play the video's sound", "kind": "switch", "default": false },
     { "key": "debug", "title": "Log SpringBoard's view tree (for problems)", "kind": "switch", "default": false },
-    { "kind": "note", "title": "Where the video comes from: a link or path, or a video from Photos. Photos videos are the ones saved on this phone (not only in iCloud). 'newest video' takes the newest video in the library, so save the clip just before; 'by name' takes the video whose file name contains the text (in Photos a video's name looks like IMG_0123). A short clip works best. The video plays while jinsb is running: switch the tweak off in the Tweaks tab or close jinsb to stop it. If the video does not show, switch on 'Log SpringBoard's view tree', then open the Log tab and send what it wrote." }
+    { "kind": "note", "title": "Pick from Photos opens the Apple photos picker (videos only); the video you pick is remembered. To pick another one, turn 'Show the Photos picker' off and on again. 'From Photos: newest video' and 'by name' read the Photos folder directly (videos saved on this phone, not only in iCloud). A short clip works best. The video plays while jinsb is running: switch the tweak off in the Tweaks tab or close jinsb to stop it. If something goes wrong, open the Log tab: it says what the tweak found and did." }
   ]
 }
