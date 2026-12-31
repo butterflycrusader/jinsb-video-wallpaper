@@ -37,7 +37,9 @@ tweak) and commits that, which is what the app reads.
 - **Pick from Photos**: shows the Apple photos picker (`PHPickerViewController`, videos only). A script cannot make a
   delegate class in SpringBoard, so the delegate is an object of a class SpringBoard hardly uses, hooked in
   `respondsToSelector:`, `methodSignatureForSelector:` and `forwardInvocation:`; the video it picks is found again by
-  its file name (`suggestedName`) in the Photos folder, and remembered in SpringBoard's caches folder.
+  its file name (`suggestedName`) in the Photos folder, and remembered in SpringBoard's own settings. Note that
+  jinsb's script runtime treats the names in `RLLocalClasses.h` (`NSValue`, `NSData`, `NSURL`, `NSMethodSignature`,
+  `NSString`, ...) as the jinsb app's classes, so the objects SpringBoard must own are asked from SpringBoard.
 - **From Photos**: the Photos library keeps its videos as files in `/var/mobile/Media/DCIM/<number>APPLE/` (the
   folder SpringBoard itself saves screenshots into). The tweak lists the videos there and takes the newest one, or
   the one whose file name contains the text from the settings, and plays that file. Videos kept only in iCloud, not

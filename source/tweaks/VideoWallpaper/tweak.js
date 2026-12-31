@@ -10,10 +10,14 @@
 //   A link or a path; the Apple photos picker (PHPickerViewController, shown in a window of the tweak's own); the
 //   newest video in the Photos library; or a Photos video by name. The Photos library keeps its videos as files in
 //   /var/mobile/Media/DCIM (<number>APPLE folders), which SpringBoard can read.
-//   The picker cannot hand a block or a delegate class made by a script to SpringBoard. So the delegate is an
-//   object of a class SpringBoard hardly uses, with three of its methods hooked: it says it answers
-//   picker:didFinishPicking:, gives a signature for it, and receives it in its forwardInvocation:. The picked video
-//   is found again by the name of its file (the picker's suggestedName), in the Photos folder.
+//   The picker cannot be handed a block or a delegate class made by a script. So the delegate is an object of a
+//   class SpringBoard hardly uses, with three of its methods hooked: it says it answers picker:didFinishPicking:,
+//   gives a signature for it, and receives it in its forwardInvocation:. The picked video is found again by the
+//   name of its file (the picker's suggestedName) in the Photos folder, and the choice is kept in SpringBoard's
+//   own settings.
+//   Note: jinsb's script runtime treats the names in RLLocalClasses.h (NSValue, NSData, NSMethodSignature, NSURL,
+//   NSString, ...) as classes of the jinsb app, not of SpringBoard. Objects of those kinds that SpringBoard must
+//   own are asked from SpringBoard itself here (see sb* below).
 // Playing  The player is told not to pause at the end, and a timer seeks to the start just before the video ends.
 //          The video keeps playing until the tweak is switched off or jinsb lets go of SpringBoard.
 // Settings  package.json; read with pref(), changed with onPrefs().
@@ -21,7 +25,7 @@ const HOME = 'Home Screen', LOCK = 'Lock Screen', BOTH = 'Home and Lock Screen';
 const FIT = 'Fit (letterbox)';
 const LINK = 'From a link or path';
 const PICK = 'Pick from Photos';
-const DELEGATE_CLASSES = ['NSFileCoordinator', 'NSOrthography', 'UITextChecker', 'NSMetadataQuery', 'NSLinguisticTagger', 'NSUnit'];
+const DELEGATE_CLASSES = ['NSFileCoordinator', 'NSOrthography', 'UITextChecker', 'NSMetadataQuery', 'NSLinguisticTagger'];
 
 let on = true;
 let targets = [], scannedAt = 0, dirty = true;
@@ -30,6 +34,7 @@ let scanKey = null, scanAt = 0, scanHits = [];
 let chosenPath = null, chosenRead = false;
 let pickerUp = false, pickerObj = null, pickerWindow = null, pickerVC = null;
 let delegateObj = null, delegateTried = '', rechooseWas = false, autoPickerDone = false;
+let sbSig = null, sbURLClass = null, sbDataClass = null, argBox = null;
 let said = {};
 
 function say(key, ...a) { if (said[key]) return; said[key] = true; log(...a); }
@@ -187,22 +192,12 @@ function findPhotosVideo(want) {
   say('photonone:' + want, 'Photos: no video found', want ? 'with ' + want + ' in its name' : '', seen ? '' : '(or the Photos folder could not be read)');
   return '';
 }
-// the video the photos picker picked last: kept in SpringBoard's caches folder, so it is there after a restart
-function cacheFile() {
-  try {
-    const fm = cls('NSFileManager').defaultManager();
-    const dirs = fm.URLsForDirectory_inDomains_(13, 1);
-    if (!dirs || !dirs.count || dirs.count() < 1) return '';
-    const dir = dirs.firstObject().path();
-    return dir ? String(dir) + '/videowallpaper-picked.txt' : '';
-  } catch (e) { say('cachedir', 'picker: caches folder:', e); return ''; }
-}
+// the video the photos picker picked last: kept in SpringBoard's own settings, so it is there after a restart
 function savedVideoPath() {
   if (chosenRead) return chosenPath || '';
   chosenRead = true; chosenPath = '';
   try {
-    const file = cacheFile(); if (!file) return '';
-    const s = cls('NSString').stringWithContentsOfFile_encoding_error_(file, 4, 0);
+    const s = cls('NSUserDefaults').standardUserDefaults().stringForKey_('videowallpaper-picked');
     if (s) chosenPath = String(s).trim();
   } catch (e) { say('savedread', 'picker: saved video:', e); }
   if (chosenPath) log('picker: the picked video is', chosenPath);
@@ -211,8 +206,9 @@ function savedVideoPath() {
 function saveVideoPath(p) {
   chosenPath = p; chosenRead = true;
   try {
-    const file = cacheFile(); if (!file) return;
-    cls('NSString').stringWithUTF8String_(p).writeToFile_atomically_encoding_error_(file, true, 4, 0);
+    const d = cls('NSUserDefaults').standardUserDefaults();
+    d.setObject_forKey_(p, 'videowallpaper-picked');
+    try { d.synchronize(); } catch (e) { }
   } catch (e) { say('savedwrite', 'picker: save video:', e); }
 }
 // what to play: an https URL, or a path; '' = nothing (and it has been said in the log)
@@ -225,14 +221,28 @@ function chosenVideo() {
   if (key !== scanKey || Date.now() - scanAt > 20000) { scanKey = key; scanAt = Date.now(); scanHits = [findPhotosVideo(want)]; }
   return scanHits[0] || '';
 }
-function videoURL(s) {
+// a URL made by SpringBoard (the script's own NSURL is the jinsb app's)
+function sbURL(s) {
   try {
-    if (s.indexOf('://') >= 0) return cls('NSURL').URLWithString_(s);
+    if (!sbURLClass) {
+      const u = cls('NSFileManager').defaultManager().URLsForDirectory_inDomains_(13, 1).firstObject();
+      if (u) sbURLClass = u.class();
+    }
+    if (sbURLClass) {
+      const x = s.indexOf('://') >= 0 ? sbURLClass.URLWithString_(s) : sbURLClass.fileURLWithPath_(s);
+      if (x) return x;
+    }
+  } catch (e) { say('sburl', 'URL:', e); }
+  try { return s.indexOf('://') >= 0 ? cls('NSURL').URLWithString_(s) : cls('NSURL').fileURLWithPath_(s); }
+  catch (e) { say('url', 'not a usable video URL or path:', e); return null; }
+}
+function videoURL(s) {
+  if (s.indexOf('://') < 0) {
     let ok = false;
     try { ok = cls('NSFileManager').defaultManager().fileExistsAtPath_(s) === true; } catch (e) { }
     if (!ok) say('nofile:' + s, 'video file not found:', s);
-    return cls('NSURL').fileURLWithPath_(s);
-  } catch (e) { say('url', 'not a usable video URL or path:', e); return null; }
+  }
+  return sbURL(s);
 }
 function makePlayer(v) {
   const url = videoURL(v); if (!url) return null;
@@ -272,12 +282,22 @@ function teardown() {
 
 // ---------------- the photos picker ----------------
 function ensurePhotosUI() {
-  if (cls('PHPickerViewController') && cls('PHPickerConfiguration') && cls('PHPickerFilter')) return true;
+  if (cls('PHPickerViewController')) return true;
   for (const path of ['/System/Library/Frameworks/PhotosUI.framework', '/System/Library/PrivateFrameworks/PhotosUIPrivate.framework']) {
-    try { cls('NSBundle').bundleWithPath_(path).load(); } catch (e) { log('picker: loading', path, e); }
-    if (cls('PHPickerViewController')) break;
+    let r = null;
+    try { r = cls('NSBundle').bundleWithPath_(path).load(); } catch (e) { log('picker: loading', path, e); }
+    log('picker: load', path, '->', r);
+    if (cls('PHPickerViewController')) return true;
   }
-  return !!(cls('PHPickerViewController') && cls('PHPickerConfiguration') && cls('PHPickerFilter'));
+  return !!cls('PHPickerViewController');
+}
+// SpringBoard-made NSData and NSValue, for reading the picker's results out of its NSInvocation
+function sbData() {
+  if (!sbDataClass) {
+    const d = cls('NSKeyedArchiver').archivedDataWithRootObject_('x');
+    sbDataClass = d.class();
+  }
+  return sbDataClass;
 }
 function hexOf(data) {
   let s = '';
@@ -295,20 +315,41 @@ function hexOf(data) {
   }
   return out;
 }
-// the object an NSInvocation holds as its argument (argument 2, below: the picked results)
-function argObject(inv, idx) {
-  const data = cls('NSMutableData').dataWithLength_(8);
-  const p = data.mutableBytes();
-  inv.getArgument_atIndex_(p, idx);
-  const hex = hexOf(data);
-  if (hex.length < 16) { log('picker: could not read the argument:', String(data).slice(0, 80)); return null; }
-  const hi = parseInt(hex.slice(0, 8), 16), lo = parseInt(hex.slice(8, 16), 16);
-  const ptr = hi * 4294967296 + lo;
-  if (!ptr) return null;
-  let o = null;
-  try { o = cls('NSValue').valueWithPointer_(ptr).nonretainedObjectValue(); } catch (e) { log('picker: argument as object:', e); }
-  if (!o) { try { o = cls('NSValue').valueWithPointer_(ptr).valueForKey_('nonretainedObjectValue'); } catch (e) { } }
-  return o;
+// the object at a pointer, made into a proxy by SpringBoard
+function pointed(ptr) {
+  try {
+    if (!argBox) return null;
+    const v = argBox.class().valueWithPointer_(ptr);
+    if (!v) return null;
+    try { const o = v.nonretainedObjectValue(); if (o) return o; } catch (e) { }
+    try { const o = v.valueForKey_('nonretainedObjectValue'); if (o) return o; } catch (e) { }
+  } catch (e) { log('picker: pointer to object:', e); }
+  return null;
+}
+// the arguments of an NSInvocation, as the pointer to its argument frame (KVC on its _arguments ivar)
+function invocationArgs(inv) {
+  for (const key of ['arguments', '_arguments']) {
+    try { const b = inv.valueForKey_(key); if (b) { log('picker: arguments box', clsName(b)); return b; } } catch (e) { }
+  }
+  return null;
+}
+// the pointer at arguments + offset, read by SpringBoard
+function argPointer(off) {
+  try {
+    const base = argBox.pointerValue();
+    if (!base) return 0;
+    const d = sbData().dataWithBytes_length_(base + off, 8);
+    const hex = hexOf(d);
+    if (hex.length < 16) { log('picker: bytes at', off, ':', String(d).slice(0, 90)); return 0; }
+    return parseInt(hex.slice(0, 8), 16) * 4294967296 + parseInt(hex.slice(8, 16), 16);
+  } catch (e) { log('picker: argument pointer:', e); return 0; }
+}
+// the picker's signature: the same shape as picker:didFinishPicking: (void, two objects), taken from a method SpringBoard has
+function pickerSignature() {
+  if (sbSig) return sbSig;
+  try { sbSig = cls('NSNotificationCenter').defaultCenter().methodSignatureForSelector_('postNotificationName:object:'); }
+  catch (e) { log('picker: signature:', e); }
+  return sbSig;
 }
 function closePicker() {
   if (pickerObj) { try { pickerObj.dismissViewControllerAnimated_completion_(true, null); } catch (e) { say('dismiss', 'picker: dismiss:', e); } }
@@ -318,27 +359,40 @@ function picked(inv) {
   log('picker: a choice came back');
   let name = '';
   try {
-    const results = argObject(inv, 2);
-    const n = results && results.count ? Number(results.count()) : 0;
-    log('picker: results', n);
-    if (n > 0) {
-      const res = results.firstObject();
-      const prov = res.itemProvider();
-      try { name = String(prov.suggestedName() || ''); } catch (e) { say('suggested', 'picker: suggestedName:', e); }
-      log('picker: name', name);
-      try { log('picker: asset', String(res.assetIdentifier() || '')); } catch (e) { }
-      try {
-        const types = prov.registeredTypeIdentifiers();
-        log('picker: types', types && types.count ? Number(types.count()) : 0, types && types.count && types.count() ? String(types.firstObject()) : '');
-      } catch (e) { }
+    argBox = invocationArgs(inv);
+    let results = null;
+    if (argBox) {
+      for (const off of [24, 16, 32]) {
+        const ptr = argPointer(off);
+        if (!ptr) continue;
+        const o = pointed(ptr);
+        if (!o) continue;
+        const c = o.count();
+        if (typeof c === 'number') { log('picker: results at offset', off, 'count', c); results = o; break; }
+      }
     }
+    if (results) {
+      const n = Number(results.count());
+      if (n > 0) {
+        const res = results.firstObject();
+        const prov = res.itemProvider();
+        try { name = String(prov.suggestedName() || ''); } catch (e) { say('suggested', 'picker: suggestedName:', e); }
+        log('picker: name', name);
+        try { log('picker: asset', String(res.assetIdentifier() || '')); } catch (e) { }
+        try {
+          const types = prov.registeredTypeIdentifiers();
+          const tc = types && types.count ? Number(types.count()) : 0;
+          log('picker: types', tc, tc > 0 ? String(types.firstObject()) : '');
+        } catch (e) { }
+      } else log('picker: nothing was picked');
+    } else log('picker: results not read');
   } catch (e) { log('picker: reading the choice:', e); }
   closePicker();
   if (name) {
     const p = findVideoByName(name);
     if (p) { saveVideoPath(p); log('picker: the video is', p); }
     else log('picker: no video named', name, 'in the Photos folder');
-  } else log('picker: nothing was picked');
+  }
   apply();
 }
 // an object of a class SpringBoard hardly uses, dressed up as the picker's delegate
@@ -358,7 +412,7 @@ function delegateFor() {
         return orig(sel);
       });
       b = hook(n, 'methodSignatureForSelector:', (self, orig, sel) => {
-        if (String(sel) === 'picker:didFinishPicking:') return cls('NSMethodSignature').signatureWithObjCTypes_('v@:@@');
+        if (String(sel) === 'picker:didFinishPicking:') { const sig = pickerSignature(); if (sig) return sig; }
         return orig(sel);
       });
       c = hook(n, 'forwardInvocation:', (self, orig, inv) => {
@@ -381,23 +435,27 @@ function pickerHost() {
     const vc = cls('UIViewController').alloc().init();
     const win = scene ? cls('UIWindow').alloc().initWithWindowScene_(scene) : cls('UIWindow').alloc().initWithFrame_(cls('UIScreen').mainScreen().bounds());
     if (!win) return null;
-    try { win.setWindowLevel_(2500); } catch (e) { }
+    try { win.setWindowLevel_(5000); } catch (e) { }
     win.setRootViewController_(vc);
     win.setHidden_(false);
     whenGone(win, 'setHidden:', 1);
     pickerWindow = win; pickerVC = vc;
+    log('picker: host window ready');
     return vc;
   } catch (e) { log('picker: host window:', e); return null; }
 }
 function presentPicker() {
-  if (pickerUp || !on) return;
+  if (pickerUp) { log('picker: it is open already'); return; }
+  if (!on) { log('picker: the tweak is off'); return; }
   if (!ensurePhotosUI()) { say('nophotosui', 'picker: PhotosUI is not in SpringBoard'); return; }
+  log('picker: PhotosUI is there');
   const d = delegateFor(); if (!d) { say('nodelegate', 'picker: no class could act as the delegate'); return; }
+  log('picker: delegate is', clsName(d));
   let picker = null;
   try {
     const cfg = cls('PHPickerConfiguration').alloc().init();
-    try { cfg.setSelectionLimit_(1); } catch (e) { }
-    try { cfg.setFilter_(cls('PHPickerFilter').videosFilter()); } catch (e) { say('pickfilter', 'picker: video filter:', e); }
+    try { cfg.setSelectionLimit_(1); } catch (e) { log('picker: selection limit:', e); }
+    try { cfg.setFilter_(cls('PHPickerFilter').videosFilter()); } catch (e) { log('picker: video filter:', e); }
     picker = cls('PHPickerViewController').alloc().initWithConfiguration_(cfg);
   } catch (e) { say('pickercfg', 'picker: configuration:', e); return; }
   if (!picker) { say('pickernil', 'picker: it could not be made'); return; }
@@ -405,7 +463,7 @@ function presentPicker() {
   const host = pickerHost(); if (!host) { say('nohost', 'picker: no view controller to show it from'); return; }
   pickerObj = picker; pickerUp = true;
   log('picker: opening');
-  try { host.presentViewController_animated_completion_(picker, true, null); }
+  try { host.presentViewController_animated_completion_(picker, true, null); log('picker: shown'); }
   catch (e) { pickerUp = false; say('present', 'picker: present:', e); }
 }
 
@@ -525,6 +583,7 @@ every(3, apply);
 onPrefs(() => {
   scanAt = 0; autoPickerDone = false;
   const rc = !!pref('rechoose');
+  log('settings changed: source', String(pref('source') || LINK));
   if (rc && !rechooseWas) presentPicker();
   rechooseWas = rc;
   apply();
