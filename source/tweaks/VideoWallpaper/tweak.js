@@ -7,10 +7,11 @@
 //   Lock Screen  The video view goes into SpringBoard's wallpaper window (the window below the lock screen, at a
 //                negative window level, or named ...SecureWindow) in front of the wallpaper.
 // Where the video comes from
-//   The Apple photos picker (PHPickerViewController, shown in a window of the tweak's own; videos only). The picked
-//   video is found again by the name of its file (the picker's suggestedName) in the Photos library folder
-//   (/var/mobile/Media/DCIM, <number>APPLE folders, which SpringBoard can read), and the choice is kept in
-//   SpringBoard's own settings, so it is there after a restart.
+//   The Apple photos picker (PHPickerViewController, shown in a window of the tweak's own; videos only). The picker
+//   is configured with SpringBoard's PHPhotoLibrary, so a picked result carries the Photos asset identifier; the
+//   tweak resolves that asset (PHAsset) and takes its original video file path (or a resource's file URL), falling
+//   back to the original file name in the Photos library folder (/var/mobile/Media/DCIM, <number>APPLE folders),
+//   and keeps the path in SpringBoard's own settings, so it is there after a restart.
 //   The picker's delegate: where the engine makes classes (jinsb 2.6 and later), the tweak makes a small class of
 //   its own in SpringBoard whose picker:didFinishPicking: is a hook, and gets the picker and its results as they
 //   are. Where newClass's borrowed zero-return method does not fit this iOS build, the same class is made through the
@@ -284,6 +285,11 @@ function ensurePhotosUI() {
   }
   return !!cls('PHPickerViewController');
 }
+function ensurePhotos() {
+  if (cls('PHPhotoLibrary') && cls('PHAsset')) return true;
+  try { cls('NSBundle').bundleWithPath_('/System/Library/Frameworks/Photos.framework').load(); } catch (e) { log('picker: loading Photos:', err(e)); }
+  return !!(cls('PHPhotoLibrary') && cls('PHAsset'));
+}
 // a class of SpringBoard itself, also one whose name jinsb keeps local (NSMethodSignature, NSValue, ...)
 function sbClass(name) {
   if (sbClasses[name]) return sbClasses[name];
@@ -347,10 +353,87 @@ function listAt(a, i) {
   if (a.length !== undefined) { try { return a[i]; } catch (e) { } }
   try { return a.objectAtIndex_(i); } catch (e) { return null; }
 }
+function pathFrom(v) {
+  if (!v) return '';
+  try { const p = v.path(); if (p) return String(p); } catch (e) { }
+  let s = '';
+  try { s = String(v); } catch (e) { return ''; }
+  if (s.indexOf('file://') === 0) {
+    try { const u = sbURL(s); if (u) { const p = u.path(); if (p) return String(p); } } catch (e) { }
+  }
+  return s;
+}
+function existingFile(p) {
+  const s = String(p || '').trim(); if (!s) return '';
+  try { return cls('NSFileManager').defaultManager().fileExistsAtPath_(s) === true ? s : ''; } catch (e) { return ''; }
+}
+// the video behind a picked Photos asset: its file in the library, or the Photos folder file of the same name
+function videoFromAsset(id) {
+  const want = String(id || '').trim(); if (!want) return '';
+  if (!ensurePhotos()) { log('picker: Photos is not in SpringBoard'); return ''; }
+  let status = -1;
+  try { status = Number(cls('PHPhotoLibrary').authorizationStatus()); } catch (e) { log('picker: Photos status:', err(e)); }
+  if (status >= 0) log('picker: SpringBoard Photos access', status);
+  if (status >= 0 && status < 3) { log('picker: Photos is not readable here (status', status + ')'); return ''; }
+  let fetch = null;
+  try {
+    const ids = cls('NSArray').arrayWithObject_(want);
+    fetch = cls('PHAsset').fetchAssetsWithLocalIdentifiers_options_(ids, null);
+  } catch (e) { log('picker: Photos asset fetch:', err(e)); return ''; }
+  const n = fetch ? Number(fetch.count()) : 0;
+  log('picker: Photos found', n, 'asset(s) for', want);
+  if (!n) return '';
+  let asset = null;
+  try { asset = fetch.firstObject(); } catch (e) { }
+  if (!asset) { try { asset = fetch.objectAtIndex_(0); } catch (e) { } }
+  if (!asset) return '';
+  for (const m of ['pathForOriginalVideoFile', 'pathForTrimmedVideoFile', 'pathForOriginalFile', 'mainFileURL']) {
+    try {
+      const p = existingFile(pathFrom(asset[m]()));
+      if (p) { log('picker: the Photos asset file is', p); return p; }
+    } catch (e) { log('picker: asset', m, err(e)); }
+  }
+  let fname = '';
+  for (const m of ['originalFileName', 'filename']) {
+    try { const s = String(asset[m]() || ''); if (s) { log('picker: asset', m, s); if (!fname) fname = s; } } catch (e) { }
+  }
+  let resources = [];
+  try { resources = cls('PHAssetResource').assetResourcesForAsset_(asset) || []; } catch (e) { log('picker: asset resources:', err(e)); }
+  const rn = listCount(resources);
+  log('picker: resources', rn);
+  for (let i = 0; i < rn; i++) {
+    const r = listAt(resources, i); if (!r) continue;
+    let kind = '?', uti = '', fn = '';
+    try { kind = String(r.type()); } catch (e) { }
+    try { uti = String(r.uniformTypeIdentifier() || ''); } catch (e) { }
+    try { fn = String(r.originalFilename() || ''); } catch (e) { }
+    log('picker: resource', i, kind, uti, fn);
+    const videoKind = kind === '2' || kind === '6' || /movie|video|quicktime|mpeg/i.test(uti) || (fn && isVideoName(fn));
+    if (videoKind) {
+      for (const m of ['privateFileURL', 'fileURL']) {
+        try {
+          const p = existingFile(pathFrom(r[m]()));
+          if (p) { log('picker: resource', m, p); return p; }
+        } catch (e) { }
+      }
+    }
+    if (fn && isVideoName(fn)) {
+      if (!fname) fname = fn;
+      const p = findVideoByName(fn);
+      if (p) { log('picker: resource file', fn, p); return p; }
+    }
+  }
+  if (fname) {
+    const p = findVideoByName(fname);
+    if (p) { log('picker: asset file', fname, p); return p; }
+    log('picker: no file named', fname, 'in the Photos folder');
+  }
+  return '';
+}
 // the choice the picker made: the list of PHPickerResult it gives to picker:didFinishPicking:
 function onPicked(picker, results) {
   log('picker: a choice came back');
-  let name = '';
+  let name = '', assetId = '';
   try {
     const n = listCount(results);
     log('picker: results', n);
@@ -362,16 +445,24 @@ function onPicked(picker, results) {
           try { name = String(prov.suggestedName() || ''); } catch (e) { say('suggested', 'picker: suggestedName:', err(e)); }
         } catch (e) { say('provider', 'picker: itemProvider:', err(e)); }
         log('picker: name', name);
-        try { log('picker: asset', String(res.assetIdentifier() || '')); } catch (e) { }
+        try { assetId = String(res.assetIdentifier() || ''); } catch (e) { assetId = ''; }
+        log('picker: asset', assetId);
       }
     } else log('picker: nothing was picked');
   } catch (e) { log('picker: reading the choice:', err(e)); }
   if (picker && !pickerObj) pickerObj = picker;
   closePicker();
-  if (name) {
-    const p = findVideoByName(name);
-    if (p) { saveVideoPath(p); log('picker: the video is', p); }
-    else log('picker: no video named', name, 'in the Photos folder');
+  let chosen = '';
+  if (assetId) chosen = videoFromAsset(assetId);
+  if (!chosen && name) {
+    chosen = findVideoByName(name);
+    if (chosen) log('picker: the video named', name, 'is', chosen);
+  }
+  if (chosen) {
+    saveVideoPath(chosen);
+    log('picker: the video is', chosen);
+  } else {
+    log('picker: no video file found for the choice', assetId || name || '(empty)');
   }
   apply();
 }
@@ -515,7 +606,16 @@ function presentPicker() {
   if (!ownDelegateClass && !installEcho()) say('noecho', 'picker: the choice cannot be read back');
   let picker = null;
   try {
-    const cfg = cls('PHPickerConfiguration').alloc().init();
+    let cfg = null;
+    if (ensurePhotos()) {
+      try { log('picker: Photos access', Number(cls('PHPhotoLibrary').authorizationStatus())); } catch (e) { log('picker: Photos access:', err(e)); }
+      try {
+        const lib = cls('PHPhotoLibrary').sharedPhotoLibrary();
+        if (lib) cfg = cls('PHPickerConfiguration').alloc().initWithPhotoLibrary_(lib);
+        if (cfg) log('picker: configured with the Photos library (asset identifiers)');
+      } catch (e) { log('picker: Photos library configuration:', err(e)); }
+    }
+    if (!cfg) cfg = cls('PHPickerConfiguration').alloc().init();
     try { cfg.setSelectionLimit_(1); } catch (e) { log('picker: selection limit:', err(e)); }
     try { cfg.setFilter_(cls('PHPickerFilter').videosFilter()); } catch (e) { log('picker: video filter:', err(e)); }
     picker = cls('PHPickerViewController').alloc().initWithConfiguration_(cfg);

@@ -33,19 +33,22 @@ tweak) and commits that, which is what the app reads.
   SpringBoard (the resident engine), where the class method's list can hold plain copies.
 - **The photos picker**: the only way a video is chosen. Tapping `Show the Photos picker` in the settings (or the
   first time the tweak runs with no video remembered) shows the Apple photos picker (`PHPickerViewController`,
-  videos only). With jinsb 2.6 or later the script runs inside SpringBoard and makes a small class of its own there;
-  its `picker:didFinishPicking:` is a hook and receives the picker and its results as they are. If `newClass` cannot
-  find its zero-return method on this iOS build, the tweak uses the resident engine's runtime tools instead: its
-  forwarding capture block is the method's code, and the hook is installed before the class is registered. In the
-  older engine, where a script cannot make a delegate class, the delegate is an object of a class SpringBoard hardly
-  uses, hooked in `respondsToSelector:`, `methodSignatureForSelector:` and `forwardInvocation:`; a script cannot read
-  the arguments of the NSInvocation the picker's choice arrives in, so that invocation is sent on, as
-  `-[NSUserDefaults setObject:forKey:]`, to SpringBoard's user defaults, where a hook on that method hands its two
-  objects to the script.
-- **The picked video**: the Photos library keeps its videos as files in `/var/mobile/Media/DCIM/<number>APPLE/` (the
-  folder SpringBoard itself saves screenshots into). The tweak finds the picked video again by its file name (the
-  picker's `suggestedName`) in that folder, plays that file, and keeps the path in SpringBoard's own settings, so it
-  is there after a restart. Videos kept only in iCloud, not on the phone, are not in that folder.
+  videos only). The configuration is made with SpringBoard's `PHPhotoLibrary`, so the picker result carries the
+  Photos asset identifier as well as the item provider. With jinsb 2.6 or later the script runs inside SpringBoard
+  and makes a small class of its own there; its `picker:didFinishPicking:` is a hook and receives the picker and its
+  results as they are. If `newClass` cannot find its zero-return method on this iOS build, the tweak uses the resident
+  engine's runtime tools instead: its forwarding capture block is the method's code, and the hook is installed
+  before the class is registered. In the older engine, where a script cannot make a delegate class, the delegate is
+  an object of a class SpringBoard hardly uses, hooked in `respondsToSelector:`, `methodSignatureForSelector:` and
+  `forwardInvocation:`; a script cannot read the arguments of the NSInvocation the picker's choice arrives in, so
+  that invocation is sent on, as `-[NSUserDefaults setObject:forKey:]`, to SpringBoard's user defaults, where a hook
+  on that method hands its two objects to the script.
+- **The picked video**: the picker's `suggestedName` is only a temporary identifier, not the video's file name. The
+  tweak resolves the picked Photos asset (`PHAsset`) from the asset identifier and takes its original video file
+  path (or a resource's file URL); if no direct path is available, it reads the asset's original file name and finds
+  that file in `/var/mobile/Media/DCIM/<number>APPLE/` (the folder SpringBoard itself saves screenshots into). The
+  path is kept in SpringBoard's own settings, so it is there after a restart. Videos kept only in iCloud, not on the
+  phone, have no local file to play.
 - **Loop**: the player is told not to pause at the end, and a timer seeks to the start just before the video ends.
   A script cannot hand a block to SpringBoard, so `AVPlayerLooper` and the player's end notification are out.
 - The video keeps decoding until the tweak is switched off or SpringBoard is restarted (a respring). With jinsb 2.6
