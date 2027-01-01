@@ -1,7 +1,7 @@
 {
   "id": "com.butterflycrusader.videowallpaper",
   "name": "Video Wallpaper",
-  "version": "1.8",
+  "version": "1.9",
   "author": "butterflycrusader",
   "section": "Wallpaper",
   "description": "Plays a video as the wallpaper: behind the home screen icons, on the lock screen, or both.",

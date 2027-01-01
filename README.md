@@ -26,7 +26,9 @@ tweak) and commits that, which is what the app reads.
 
 - **Home Screen**: the video view is put right above SpringBoard's wallpaper view, found as a view near the home
   screen whose class name has `Wallpaper` or `Poster` in it and that covers the screen. When no such view is found,
-  the video goes directly behind the home screen (behind the view that holds the icons).
+  the video goes directly behind the home screen (behind the view that holds the icons). Its frame follows that
+  wallpaper or container as the display turns, so it stays upright on both Duo screens. One video view and player are
+  kept per screen instead of being recreated as SpringBoard is scanned.
 - **Lock Screen**: the video goes into SpringBoard's wallpaper window, the window at a negative window level below
   the lock screen's own views (or named `...SecureWindow`), in front of the wallpaper. The window is looked for both
   through the engine's `views()` and through `UIWindow`'s own list, since jinsb 2.6 and later run the script inside
@@ -49,8 +51,8 @@ tweak) and commits that, which is what the app reads.
   that file in `/var/mobile/Media/DCIM/<number>APPLE/` (the folder SpringBoard itself saves screenshots into). The
   path is kept in SpringBoard's own settings, so it is there after a restart. Videos kept only in iCloud, not on the
   phone, have no local file to play.
-- **Loop**: the player is told not to pause at the end, and a timer seeks to the start just before the video ends.
-  A script cannot hand a block to SpringBoard, so `AVPlayerLooper` and the player's end notification are out.
+- **Loop**: a timer seeks to the start just before the video ends. A script cannot hand a block to SpringBoard, so
+  `AVPlayerLooper` and the player's end notification are out.
 - The video keeps decoding until the tweak is switched off or SpringBoard is restarted (a respring). With jinsb 2.6
   or later the script lives in SpringBoard itself, so closing jinsb does not stop it; older engines run the script
   in jinsb, where closing jinsb stops it.

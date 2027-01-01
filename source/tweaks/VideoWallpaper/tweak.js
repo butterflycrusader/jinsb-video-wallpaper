@@ -24,8 +24,8 @@
 //   Note: in the engine inside jinsb, the names in RLLocalClasses.h (NSValue, NSData, NSMethodSignature, NSURL,
 //   NSString, ...) are classes of the jinsb app, not of SpringBoard. Classes SpringBoard itself must work with are
 //   asked from SpringBoard here (see sbClass below).
-// Playing  The player is told not to pause at the end, and a timer seeks to the start just before the video ends.
-//          The video keeps playing until the tweak is switched off or jinsb lets go of SpringBoard.
+// Playing  A timer seeks to the start just before the video ends. The video keeps playing until the tweak is
+//          switched off or jinsb lets go of SpringBoard.
 // Settings  package.json; read with pref(), changed with onPrefs().
 const HOME = 'Home Screen', LOCK = 'Lock Screen', BOTH = 'Home and Lock Screen';
 const FIT = 'Fit (letterbox)';
@@ -53,7 +53,10 @@ function clsName(v) {
   return '?';
 }
 function rectText(r) { return r && r.length >= 4 ? '{' + Math.round(r[0]) + ',' + Math.round(r[1]) + ',' + Math.round(r[2]) + ',' + Math.round(r[3]) + '}' : '?'; }
-function same(a, b) { try { return a.isEqual(b) === true; } catch (e) { return false; } }
+function same(a, b) {
+  if (a === b) return true;
+  try { const r = a.isEqual(b); return r === true || r === 1 || r === '1'; } catch (e) { return false; }
+}
 function frameOf(win) { const b = win.bounds(); return [0, 0, b[2], b[3]]; }
 
 // ---------------- SpringBoard's windows and the home screen ----------------
@@ -146,19 +149,48 @@ function placeHome(slot, anchor, win) {
   for (let i = 0; i < 16 && cur; i++) {
     let parent = null; try { parent = cur.superview(); } catch (e) { }
     const beside = parent ? wallpaperBehind(parent, cur, screen) : null;      // a wallpaper the home screen stands above
-    if (beside) { parent.insertSubview_aboveSubview_(slot.view, beside); return 'above ' + clsName(beside); }
+    if (beside) { parent.insertSubview_aboveSubview_(slot.view, beside); slot.follow = beside; slot.followBounds = false; return 'above ' + clsName(beside); }
     const inside = wallpaperBehind(cur, null, screen);                       // a wallpaper of its own (inside the home screen)
-    if (inside) { cur.insertSubview_aboveSubview_(slot.view, inside); return 'above ' + clsName(inside); }
+    if (inside) { cur.insertSubview_aboveSubview_(slot.view, inside); slot.follow = inside; slot.followBounds = false; return 'above ' + clsName(inside); }
     if (!parent) break;
     cur = parent;
   }
   let sv = null; try { sv = anchor.superview(); } catch (e) { }
-  if (sv) { sv.insertSubview_belowSubview_(slot.view, anchor); return 'behind ' + clsName(anchor); }
+  if (sv) { sv.insertSubview_belowSubview_(slot.view, anchor); slot.follow = sv; slot.followBounds = true; return 'behind ' + clsName(anchor); }
   return 'nowhere';
 }
 function placeLock(slot, win) {
-  try { win.addSubview_(slot.view); win.bringSubviewToFront_(slot.view); return 'in ' + clsName(win); }
+  try { win.addSubview_(slot.view); win.bringSubviewToFront_(slot.view); slot.follow = win; slot.followBounds = true; return 'in ' + clsName(win); }
   catch (e) { return 'nowhere (' + e + ')'; }
+}
+// the rectangle a slot should cover: the wallpaper view it was put beside, or its window. Following the wallpaper keeps
+// the video upright and the right size when the Duo's outer or inner display turns.
+function slotFrame(s) {
+  try {
+    if (s.follow) {
+      if (s.followBounds) {
+        const b = s.follow.bounds();
+        if (b && b[2] > 1 && b[3] > 1) return [0, 0, b[2], b[3]];
+      } else {
+        const f = s.follow.frame();
+        if (f && f[2] > 1 && f[3] > 1) return f;
+      }
+    }
+  } catch (e) { }
+  try { return frameOf(s.win); } catch (e) { return [0, 0, 1, 1]; }
+}
+function frameDiffers(a, b) {
+  if (!a || !b) return true;
+  return Math.abs(a[0] - b[0]) > 0.5 || Math.abs(a[1] - b[1]) > 0.5 ||
+         Math.abs(a[2] - b[2]) > 0.5 || Math.abs(a[3] - b[3]) > 0.5;
+}
+function fitSlot(s) {
+  const b = slotFrame(s);
+  if (!frameDiffers(s.frame, b)) return;
+  s.frame = b;
+  try { s.view.setFrame_(b); } catch (e) { }
+  try { s.layer.setFrame_([0, 0, b[2], b[3]]); } catch (e) { }
+  try { s.dim.setFrame_([0, 0, b[2], b[3]]); } catch (e) { }
 }
 
 // ---------------- the video: found again by the name the photos picker gives ----------------
@@ -219,7 +251,8 @@ function saveVideoPath(p) {
 function sbURL(s) {
   try {
     if (!sbURLClass) {
-      const u = cls('NSFileManager').defaultManager().URLsForDirectory_inDomains_(13, 1).firstObject();
+      const list = cls('NSFileManager').defaultManager().URLsForDirectory_inDomains_(13, 1);
+      const u = list && (list.objectAtIndex_ ? list.objectAtIndex_(0) : list[0]);   // the resident engine hands back a JS array
       if (u) sbURLClass = u.class();
     }
     if (sbURLClass) {
@@ -243,7 +276,7 @@ function makePlayer(v) {
   let p = null;
   try { p = cls('AVPlayer').alloc().initWithURL_(url); } catch (e) { say('init', 'AVPlayer:', err(e)); return null; }
   if (!p) return null;
-  try { p.setActionAtItemEnd_(0); } catch (e) { say('end', 'setActionAtItemEnd:', err(e)); }
+  // only an AVQueuePlayer may be told to advance at the end; an AVPlayer throws. The seek below loops the video.
   try { p.setMuted_(pref('sound') ? false : true); } catch (e) { say('mute', 'setMuted:', err(e)); }
   try { p.play(); } catch (e) { say('play', 'play:', err(e)); }
   return p;
@@ -265,7 +298,8 @@ function makeSlot(t) {
   dim.setUserInteractionEnabled_(false);
   dim.setBackgroundColor_(cls('UIColor').blackColor());
   view.addSubview_(dim);
-  return { kind: t.kind, win: t.win, anchor: t.anchor, view: view, layer: layer, dim: dim, player: null, placed: null, said: null, lastStatus: -1 };
+  return { kind: t.kind, win: t.win, anchor: t.anchor, view: view, layer: layer, dim: dim, player: null,
+           placed: null, said: null, lastStatus: -1, follow: null, followBounds: false, frame: null, dimValue: -1, fit: null };
 }
 function attached(s) { try { return !!s.view.superview(); } catch (e) { return false; } }
 
@@ -712,14 +746,17 @@ function apply() {
         try { s.layer.setPlayer_(s.player); } catch (e) { say('setplayer', 'setPlayer:', err(e)); }
       }
     }
-    const b = frameOf(t.win);
-    try { s.view.setFrame_(b); } catch (e) { }
-    try { s.layer.setFrame_([0, 0, b[2], b[3]]); } catch (e) { }
-    try { s.dim.setFrame_([0, 0, b[2], b[3]]); } catch (e) { }
-    try { s.dim.setAlpha_(Math.max(0, Math.min(80, Number(pref('dim') || 0))) / 100); } catch (e) { }
-    try {
-      s.layer.setVideoGravity_(String(pref('fit') || FIT) === FIT ? 'AVLayerVideoGravityResizeAspect' : 'AVLayerVideoGravityResizeAspectFill');
-    } catch (e) { say('gravity', 'setVideoGravity:', err(e)); }
+    fitSlot(s);
+    const dim = Math.max(0, Math.min(80, Number(pref('dim') || 0))) / 100;
+    if (dim !== s.dimValue) {
+      s.dimValue = dim;
+      try { s.dim.setAlpha_(dim); } catch (e) { }
+    }
+    const fit = String(pref('fit') || FIT) === FIT ? 'AVLayerVideoGravityResizeAspect' : 'AVLayerVideoGravityResizeAspectFill';
+    if (fit !== s.fit) {
+      s.fit = fit;
+      try { s.layer.setVideoGravity_(fit); } catch (e) { say('gravity', 'setVideoGravity:', err(e)); }
+    }
     if (s.player) { try { s.player.play(); } catch (e) { } }
   }
 }
@@ -728,6 +765,7 @@ function apply() {
 every(0.25, () => {
   if (!on) return;
   for (const s of slots) {
+    fitSlot(s);          // a turn of the display must not wait for the next 3-second pass
     const p = s.player; if (!p) continue;
     try {
       const item = p.currentItem(); if (!item) continue;
