@@ -54,6 +54,9 @@ tweak) and commits that, which is what the app reads.
   phone, have no local file to play.
 - **Loop**: a timer seeks to the start just before the video ends. A script cannot hand a block to SpringBoard, so
   `AVPlayerLooper` and the player's end notification are out.
+- **Music**: the player takes SpringBoard's audio session when it starts, so the tweak sets that session's category to
+  Playback with `MixWithOthers` (Ambient as a fallback) before the player is made. The video is muted unless the
+  sound setting is on, and the Music app keeps playing either way.
 - The video keeps decoding until the tweak is switched off or SpringBoard is restarted (a respring). With jinsb 2.6
   or later the script lives in SpringBoard itself, so closing jinsb does not stop it; older engines run the script
   in jinsb, where closing jinsb stops it.

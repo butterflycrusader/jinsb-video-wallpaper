@@ -291,12 +291,28 @@ function videoURL(s) {
   }
   return sbURL(s);
 }
+// An AVPlayer takes the audio session the moment it plays and, with the default category, stops whatever else is
+// playing (the Music app). A category that mixes with other audio keeps Music going; the player is muted unless the
+// sound setting is on.
+function mixWithOtherAudio() {
+  try {
+    let k = cls('AVAudioSession');
+    if (!k) { try { cls('NSBundle').bundleWithPath_('/System/Library/Frameworks/AVFAudio.framework').load(); } catch (e) { } k = cls('AVAudioSession'); }
+    if (!k) { say('noaudio', 'audio session: AVAudioSession is not loaded in SpringBoard'); return; }
+    const s = k.sharedInstance(); if (!s) return;
+    try {
+      if (s.setCategory_withOptions_error_('AVAudioSessionCategoryPlayback', 1, null)) return;   // 1: MixWithOthers
+    } catch (e) { say('audiocat', 'audio session category:', err(e)); }
+    try { s.setCategory_error_('AVAudioSessionCategoryAmbient', null); }    // Ambient mixes with other audio too
+    catch (e) { say('audiocat2', 'audio session category:', err(e)); }
+  } catch (e) { say('audioses', 'audio session:', err(e)); }
+}
 function makePlayer(v) {
+  mixWithOtherAudio();
   const url = videoURL(v); if (!url) return null;
   let p = null;
   try { p = cls('AVPlayer').alloc().initWithURL_(url); } catch (e) { say('init', 'AVPlayer:', err(e)); return null; }
   if (!p) return null;
-  // only an AVQueuePlayer may be told to advance at the end; an AVPlayer throws. The seek below loops the video.
   try { p.setMuted_(pref('sound') ? false : true); } catch (e) { say('mute', 'setMuted:', err(e)); }
   try { p.play(); } catch (e) { say('play', 'play:', err(e)); }
   return p;
