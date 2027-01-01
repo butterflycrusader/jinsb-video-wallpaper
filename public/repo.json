@@ -5,12 +5,12 @@
   {
    "id": "com.butterflycrusader.videowallpaper",
    "name": "Video Wallpaper",
-   "version": "1.5",
+   "version": "1.6",
    "author": "butterflycrusader",
    "description": "Plays a video as the wallpaper: behind the home screen icons, on the lock screen, or both.",
    "section": "Wallpaper",
-   "file": "packages/com.butterflycrusader.videowallpaper-1.5.json",
-   "sha256": "beccb2b66b16b885a22fd152e2d6cb78402c87c4322077e4e338deb2511cb86e"
+   "file": "packages/com.butterflycrusader.videowallpaper-1.6.json",
+   "sha256": "220c0fc626efcd66bfeb93325217c1107ece129409246f78cbb3df4d7eaf7dac"
   }
  ]
 }
