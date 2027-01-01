@@ -7,18 +7,17 @@
 //   Lock Screen  The video view goes into SpringBoard's wallpaper window (the window below the lock screen, at a
 //                negative window level, or named ...SecureWindow) in front of the wallpaper.
 // Where the video comes from
-//   A link or a path; the Apple photos picker (PHPickerViewController, shown in a window of the tweak's own); the
-//   newest video in the Photos library; or a Photos video by name. The Photos library keeps its videos as files in
-//   /var/mobile/Media/DCIM (<number>APPLE folders), which SpringBoard can read.
+//   The Apple photos picker (PHPickerViewController, shown in a window of the tweak's own; videos only). The picked
+//   video is found again by the name of its file (the picker's suggestedName) in the Photos library folder
+//   (/var/mobile/Media/DCIM, <number>APPLE folders, which SpringBoard can read), and the choice is kept in
+//   SpringBoard's own settings, so it is there after a restart.
 //   The picker's delegate: where the engine makes classes (jinsb 2.6 and later, newClass), the tweak makes a small
 //   class of its own in SpringBoard whose picker:didFinishPicking: is a hook, and gets the picker and its results
 //   as they are. Where it does not, the delegate is an object of a class SpringBoard hardly uses, with three of its
 //   methods hooked: it says it answers picker:didFinishPicking:, gives a signature for it, and receives it in its
 //   forwardInvocation:. A script cannot read the arguments out of that NSInvocation, so the invocation is sent on,
 //   with the selector of -[NSUserDefaults setObject:forKey:], to SpringBoard's user defaults, where a hook on that
-//   method hands its two objects (the picker and its results) to the script. The picked video is found again by
-//   the name of its file (the picker's suggestedName) in the Photos folder, and the choice is kept in SpringBoard's
-//   own settings.
+//   method hands its two objects (the picker and its results) to the script.
 //   Note: in the engine inside jinsb, the names in RLLocalClasses.h (NSValue, NSData, NSMethodSignature, NSURL,
 //   NSString, ...) are classes of the jinsb app, not of SpringBoard. Classes SpringBoard itself must work with are
 //   asked from SpringBoard here (see sbClass below).
@@ -27,14 +26,11 @@
 // Settings  package.json; read with pref(), changed with onPrefs().
 const HOME = 'Home Screen', LOCK = 'Lock Screen', BOTH = 'Home and Lock Screen';
 const FIT = 'Fit (letterbox)';
-const LINK = 'From a link or path';
-const PICK = 'Pick from Photos';
 const DELEGATE_CLASSES = ['NSFileCoordinator', 'NSOrthography', 'UITextChecker', 'NSMetadataQuery', 'NSLinguisticTagger'];
 
 let on = true;
 let targets = [], scannedAt = 0, dirty = true;
 let slots = [], playerKey = null, debugWas = false;
-let scanKey = null, scanAt = 0, scanHits = [];
 let chosenPath = null, chosenRead = false;
 let pickerUp = false, pickerObj = null, pickerWindow = null, pickerVC = null;
 let delegateObj = null, delegateTried = '', rechooseWas = false, autoPickerDone = false;
@@ -161,7 +157,7 @@ function placeLock(slot, win) {
   catch (e) { return 'nowhere (' + e + ')'; }
 }
 
-// ---------------- the video: a link, a path, or Photos ----------------
+// ---------------- the video: found again by the name the photos picker gives ----------------
 function isVideoName(n) {
   const l = String(n).toLowerCase();
   return l.endsWith('.mov') || l.endsWith('.mp4') || l.endsWith('.m4v');
@@ -196,37 +192,6 @@ function findVideoByName(name) {
   }
   return '';
 }
-// the newest video in the Photos library, or the one whose file name holds `want` (empty: the newest)
-function findPhotosVideo(want) {
-  const fm = cls('NSFileManager').defaultManager();
-  if (!fm) { say('nofm', 'Photos: SpringBoard has no file manager'); return ''; }
-  let best = '', bestWhen = -1, seen = 0;
-  for (const root of ['/var/mobile/Media/DCIM', '/private/var/mobile/Media/DCIM']) {
-    const top = listDir(fm, root);
-    if (!top) { if (root.indexOf('/private/') < 0) say('nodcim', 'Photos: cannot read', root); continue; }
-    for (const folder of top) {
-      if (!/^[0-9]+APPLE$/.test(folder) && !/^[0-9]+$/.test(folder)) continue;
-      const base = root + '/' + folder;
-      const list = listDir(fm, base) || [];
-      for (const n of list) {
-        if (!isVideoName(n)) continue;
-        if (want && String(n).toLowerCase().indexOf(want) < 0) continue;
-        seen++;
-        const path = base + '/' + n;
-        let when = 0;
-        try {
-          const attrs = fm.attributesOfItemAtPath_error_(path, 0);
-          if (attrs && attrs.NSFileModificationDate) when = Number(attrs.NSFileModificationDate.timeIntervalSince1970()) || 0;
-        } catch (e) { }
-        if (when >= bestWhen) { bestWhen = when; best = path; }
-      }
-    }
-    if (best) break;         // the second root is the same folder by its other name
-  }
-  if (best) { log('Photos:', seen, 'video(s) looked at, using', best); return best; }
-  say('photonone:' + want, 'Photos: no video found', want ? 'with ' + want + ' in its name' : '', seen ? '' : '(or the Photos folder could not be read)');
-  return '';
-}
 // the video the photos picker picked last: kept in SpringBoard's own settings, so it is there after a restart
 function savedVideoPath() {
   if (chosenRead) return chosenPath || '';
@@ -245,16 +210,6 @@ function saveVideoPath(p) {
     d.setObject_forKey_(p, 'videowallpaper-picked');
     try { d.synchronize(); } catch (e) { }
   } catch (e) { say('savedwrite', 'picker: save video:', e); }
-}
-// what to play: an https URL, or a path; '' = nothing (and it has been said in the log)
-function chosenVideo() {
-  const source = String(pref('source') || LINK);
-  if (source === LINK) return String(pref('url') || '').trim();
-  if (source === PICK) return savedVideoPath();
-  const want = String(pref('name') || '').trim().toLowerCase();
-  const key = source + '|' + want;
-  if (key !== scanKey || Date.now() - scanAt > 20000) { scanKey = key; scanAt = Date.now(); scanHits = [findPhotosVideo(want)]; }
-  return scanHits[0] || '';
 }
 // a URL made by SpringBoard (the script's own NSURL is the jinsb app's)
 function sbURL(s) {
@@ -572,7 +527,7 @@ function dump() {
     dumpTree(t.win, 0, 2, { n: 70 });
     if (t.kind === 'home' && t.anchor) dumpTree(t.anchor, 0, 4, { n: 90 });
   }
-  log('tree photos:', findPhotosVideo('') || 'none');
+  log('tree video:', savedVideoPath() || 'none');
 }
 
 // ---------------- apply ----------------
@@ -583,11 +538,10 @@ function ensureAV() {
 }
 function apply() {
   if (!on) { teardown(); return; }
-  const source = String(pref('source') || LINK);
-  const video = chosenVideo();
+  const video = savedVideoPath();
   if (!video) {
-    if (source === PICK && !pickerUp && !autoPickerDone) { autoPickerDone = true; presentPicker(); }
-    say('novideo:' + source, 'no video yet: choose one in the settings');
+    if (!pickerUp && !autoPickerDone) { autoPickerDone = true; presentPicker(); }
+    say('novideo', 'no video yet: pick one in the photos picker');
     teardown();
     return;
   }
@@ -662,9 +616,9 @@ rechooseWas = !!pref('rechoose');
 apply();
 every(3, apply);
 onPrefs(() => {
-  scanAt = 0; autoPickerDone = false;
+  autoPickerDone = false;
   const rc = !!pref('rechoose');
-  log('settings changed: source', String(pref('source') || LINK));
+  log('settings changed');
   if (rc && !rechooseWas) presentPicker();
   rechooseWas = rc;
   apply();

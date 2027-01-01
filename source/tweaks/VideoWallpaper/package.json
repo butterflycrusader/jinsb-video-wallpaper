@@ -1,20 +1,17 @@
 {
   "id": "com.butterflycrusader.videowallpaper",
   "name": "Video Wallpaper",
-  "version": "1.5",
+  "version": "1.6",
   "author": "butterflycrusader",
   "section": "Wallpaper",
   "description": "Plays a video as the wallpaper: behind the home screen icons, on the lock screen, or both.",
   "prefs": [
-    { "key": "source", "title": "Where the video comes from", "kind": "choice", "default": "From a link or path", "options": ["From a link or path", "Pick from Photos", "From Photos: newest video", "From Photos: by name"] },
     { "key": "rechoose", "title": "Show the Photos picker", "kind": "switch", "default": false },
-    { "key": "url", "title": "Video URL or file path", "kind": "text", "default": "" },
-    { "key": "name", "title": "Photos video name (part of its name)", "kind": "text", "default": "" },
     { "key": "where", "title": "Show the video on", "kind": "choice", "default": "Home Screen", "options": ["Home Screen", "Lock Screen", "Home and Lock Screen"] },
     { "key": "fit", "title": "How the video fills the screen", "kind": "choice", "default": "Fill (crop)", "options": ["Fill (crop)", "Fit (letterbox)"] },
     { "key": "dim", "title": "Darken the video (%)", "kind": "slider", "default": 25, "min": 0, "max": 80, "step": 5 },
     { "key": "sound", "title": "Play the video's sound", "kind": "switch", "default": false },
     { "key": "debug", "title": "Log SpringBoard's view tree (for problems)", "kind": "switch", "default": false },
-    { "kind": "note", "title": "Pick from Photos opens the Apple photos picker (videos only); the video you pick is remembered. To pick another one, turn 'Show the Photos picker' off and on again. 'From Photos: newest video' and 'by name' read the Photos folder directly (videos saved on this phone, not only in iCloud). A short clip works best. The video plays until the tweak is switched off or a respring (with jinsb 2.6 or later it goes on after jinsb is closed). If something goes wrong, open the Log tab and send what it says: the tweak writes down what it found and did." }
+    { "kind": "note", "title": "The Apple photos picker opens when no video has been picked yet (videos only); the video you pick is remembered. To pick another one, turn 'Show the Photos picker' off and on again. A short clip works best. The video plays until the tweak is switched off or a respring (with jinsb 2.6 or later it goes on after jinsb is closed). If something goes wrong, open the Log tab and send what it says: the tweak writes down what it found and did." }
   ]
 }
