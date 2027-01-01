@@ -33,23 +33,27 @@ tweak) and commits that, which is what the app reads.
   screen whose class name has `Wallpaper` or `Poster` in it and that covers the screen. When no such view is found,
   the video goes directly behind the home screen (behind the view that holds the icons).
 - **Lock Screen**: the video goes into SpringBoard's wallpaper window, the window at a negative window level below
-  the lock screen's own views, in front of the wallpaper.
-- **Pick from Photos**: shows the Apple photos picker (`PHPickerViewController`, videos only). A script cannot make a
-  delegate class in SpringBoard, so the delegate is an object of a class SpringBoard hardly uses, hooked in
-  `respondsToSelector:`, `methodSignatureForSelector:` and `forwardInvocation:`. A script cannot read the arguments of
+  the lock screen's own views (or named `...SecureWindow`), in front of the wallpaper. The window is looked for both
+  through the engine's `views()` and through `UIWindow`'s own list, since jinsb 2.6 and later run the script inside
+  SpringBoard (the resident engine), where the class method's list can hold plain copies.
+- **Pick from Photos**: shows the Apple photos picker (`PHPickerViewController`, videos only). With jinsb 2.6 or
+  later the script runs inside SpringBoard and makes a small class of its own there (`newClass`); its
+  `picker:didFinishPicking:` is a hook and receives the picker and its results as they are. In the older engine,
+  where a script cannot make a delegate class, the delegate is an object of a class SpringBoard hardly uses, hooked in
+  `respondsToSelector:`, `methodSignatureForSelector:` and `forwardInvocation:`; a script cannot read the arguments of
   the NSInvocation the picker's choice arrives in, so that invocation is sent on, as `-[NSUserDefaults
-  setObject:forKey:]`, to SpringBoard's user defaults; a hook on that method hands its two objects (the picker and its
-  results) to the script. The video picked is found again by its file name (`suggestedName`) in the Photos folder, and
-  remembered in SpringBoard's own settings. Note that jinsb's script runtime treats the names in `RLLocalClasses.h`
-  (`NSValue`, `NSData`, `NSURL`, `NSMethodSignature`, `NSString`, ...) as the jinsb app's classes, so the classes
-  SpringBoard must work with are asked from SpringBoard itself.
+  setObject:forKey:]`, to SpringBoard's user defaults, where a hook on that method hands its two objects to the
+  script. The video picked is found again by its file name (`suggestedName`) in the Photos folder, and remembered in
+  SpringBoard's own settings.
 - **From Photos**: the Photos library keeps its videos as files in `/var/mobile/Media/DCIM/<number>APPLE/` (the
   folder SpringBoard itself saves screenshots into). The tweak lists the videos there and takes the newest one, or
   the one whose file name contains the text from the settings, and plays that file. Videos kept only in iCloud, not
   on the phone, are not in that folder.
 - **Loop**: the player is told not to pause at the end, and a timer seeks to the start just before the video ends.
   A script cannot hand a block to SpringBoard, so `AVPlayerLooper` and the player's end notification are out.
-- The video keeps decoding while jinsb runs: switch the tweak off in the Tweaks tab or close jinsb to stop it.
+- The video keeps decoding until the tweak is switched off or SpringBoard is restarted (a respring). With jinsb 2.6
+  or later the script lives in SpringBoard itself, so closing jinsb does not stop it; older engines run the script
+  in jinsb, where closing jinsb stops it.
 
 ## If the video does not show
 

@@ -5,20 +5,22 @@
 //                near the home screen whose class name has "Wallpaper" or "Poster" in it and that covers the
 //                screen); otherwise it goes directly behind the home screen. The icons stay on top either way.
 //   Lock Screen  The video view goes into SpringBoard's wallpaper window (the window below the lock screen, at a
-//                negative window level) in front of the wallpaper.
+//                negative window level, or named ...SecureWindow) in front of the wallpaper.
 // Where the video comes from
 //   A link or a path; the Apple photos picker (PHPickerViewController, shown in a window of the tweak's own); the
 //   newest video in the Photos library; or a Photos video by name. The Photos library keeps its videos as files in
 //   /var/mobile/Media/DCIM (<number>APPLE folders), which SpringBoard can read.
-//   The picker cannot be handed a block or a delegate class made by a script. So the delegate is an object of a
-//   class SpringBoard hardly uses, with three of its methods hooked: it says it answers picker:didFinishPicking:,
-//   gives a signature for it, and receives it in its forwardInvocation:. A script cannot read the arguments out of
-//   that NSInvocation, so the invocation is sent on, with the selector of -[NSUserDefaults setObject:forKey:], to
-//   SpringBoard's user defaults, where a hook on that method hands its two objects (the picker and its results) to
-//   the script. The picked video is found again by the name of its file (the picker's suggestedName) in the Photos
-//   folder, and the choice is kept in SpringBoard's own settings.
-//   Note: jinsb's script runtime treats the names in RLLocalClasses.h (NSValue, NSData, NSMethodSignature, NSURL,
-//   NSString, ...) as classes of the jinsb app, not of SpringBoard. Classes SpringBoard itself must work with are
+//   The picker's delegate: where the engine makes classes (jinsb 2.6 and later, newClass), the tweak makes a small
+//   class of its own in SpringBoard whose picker:didFinishPicking: is a hook, and gets the picker and its results
+//   as they are. Where it does not, the delegate is an object of a class SpringBoard hardly uses, with three of its
+//   methods hooked: it says it answers picker:didFinishPicking:, gives a signature for it, and receives it in its
+//   forwardInvocation:. A script cannot read the arguments out of that NSInvocation, so the invocation is sent on,
+//   with the selector of -[NSUserDefaults setObject:forKey:], to SpringBoard's user defaults, where a hook on that
+//   method hands its two objects (the picker and its results) to the script. The picked video is found again by
+//   the name of its file (the picker's suggestedName) in the Photos folder, and the choice is kept in SpringBoard's
+//   own settings.
+//   Note: in the engine inside jinsb, the names in RLLocalClasses.h (NSValue, NSData, NSMethodSignature, NSURL,
+//   NSString, ...) are classes of the jinsb app, not of SpringBoard. Classes SpringBoard itself must work with are
 //   asked from SpringBoard here (see sbClass below).
 // Playing  The player is told not to pause at the end, and a timer seeks to the start just before the video ends.
 //          The video keeps playing until the tweak is switched off or jinsb lets go of SpringBoard.
@@ -42,7 +44,14 @@ const sbClasses = {};
 let said = {};
 
 function say(key, ...a) { if (said[key]) return; said[key] = true; log(...a); }
-function clsName(v) { try { return String(v.class()); } catch (e) { return '?'; } }
+function clsName(v) {
+  if (!v) return '?';
+  try { const n = String(v.class()); if (n && n !== '?' && n !== 'null' && n.indexOf('undefined') < 0) return n; } catch (e) { }
+  for (const how of [() => v.description(), () => v]) {
+    try { const m = /^<([A-Za-z_][A-Za-z0-9_]*)/.exec(String(how())); if (m) return m[1]; } catch (e) { }
+  }
+  return '?';
+}
 function rectText(r) { return r && r.length >= 4 ? '{' + Math.round(r[0]) + ',' + Math.round(r[1]) + ',' + Math.round(r[2]) + ',' + Math.round(r[3]) + '}' : '?'; }
 function same(a, b) { try { return a.isEqual(b) === true; } catch (e) { return false; } }
 function frameOf(win) { const b = win.bounds(); return [0, 0, b[2], b[3]]; }
@@ -52,16 +61,38 @@ function allWindows() {
   try { return cls('UIWindow').allWindowsIncludingInternalWindows_onlyVisibleWindows_(true, false) || []; }
   catch (e) { say('win', 'windows:', e); return []; }
 }
+// SpringBoard's windows, looked for in more than one way: views() hands back the views the engine itself walked,
+// while the class method's list may hold plain copies (jinsb 2.6 and later run the script inside SpringBoard).
+function windowList() {
+  const out = [];
+  const add = list => {
+    try {
+      for (const w of list || []) if (w && typeof w === 'object' && !out.some(x => same(x, w))) out.push(w);
+    } catch (e) { say('views', 'views:', e); }
+  };
+  try { add(allWindows()); } catch (e) { say('win', 'windows:', e); }
+  if (!out.length) { try { add(views('UIWindow')); } catch (e) { say('views', 'views:', e); } }
+  return out;
+}
+function levelText(w) { try { return String(w.windowLevel()); } catch (e) { return '?'; } }
 // the window a wallpaper lives in for the lock screen: below the lock screen's own views, and named for it
 function isLockWindow(w) {
   const n = clsName(w).toLowerCase();
   if (n.indexOf('wallpaper') < 0 && n.indexOf('poster') < 0) return false;
+  if (n.indexOf('secure') >= 0) return true;      // the lock screen's own wallpaper window, whatever its level reads as
   try { return Number(w.windowLevel()) < 0; } catch (e) { return false; }
 }
 function lockWindows() {
-  const all = allWindows().filter(isLockWindow);
-  const secure = all.filter(w => clsName(w).toLowerCase().indexOf('secure') >= 0);
-  return secure.length ? secure : all.slice(0, 1);
+  const byName = [];
+  try { for (const w of views('_SBWallpaperSecureWindow') || []) if (w && typeof w === 'object' && !byName.some(x => same(x, w))) byName.push(w); }
+  catch (e) { say('views', 'views:', e); }
+  const wins = windowList();
+  const found = wins.filter(isLockWindow);
+  if (!byName.length && !found.length) say('nowin', 'windows seen:', wins.length, wins.slice(0, 12).map(w => clsName(w) + ' ' + levelText(w)).join(', ') || 'none');
+  const secure = found.filter(w => clsName(w).toLowerCase().indexOf('secure') >= 0);
+  for (const w of byName) if (!secure.some(x => same(x, w))) secure.push(w);
+  if (secure.length) return secure;
+  return found.length ? found.slice(0, 1) : byName.slice(0, 1);
 }
 function homeAnchors() {
   for (const n of ['SBRootFolderView', 'SBIconListView']) {
@@ -348,9 +379,46 @@ function closePicker() {
   if (pickerObj) { try { pickerObj.dismissViewControllerAnimated_completion_(true, null); } catch (e) { say('dismiss', 'picker: dismiss:', e); } }
   pickerUp = false;
 }
-function picked(inv) {
+function listCount(a) {
+  if (!a) return 0;
+  if (a.length !== undefined) { try { return Number(a.length); } catch (e) { } }
+  try { return Number(a.count()); } catch (e) { return 0; }
+}
+function listAt(a, i) {
+  if (!a) return null;
+  if (a.length !== undefined) { try { return a[i]; } catch (e) { } }
+  try { return a.objectAtIndex_(i); } catch (e) { return null; }
+}
+// the choice the picker made: the list of PHPickerResult it gives to picker:didFinishPicking:
+function onPicked(picker, results) {
   log('picker: a choice came back');
   let name = '';
+  try {
+    const n = listCount(results);
+    log('picker: results', n);
+    if (n > 0) {
+      const res = listAt(results, 0);
+      if (res) {
+        try {
+          const prov = res.itemProvider();
+          try { name = String(prov.suggestedName() || ''); } catch (e) { say('suggested', 'picker: suggestedName:', e); }
+        } catch (e) { say('provider', 'picker: itemProvider:', e); }
+        log('picker: name', name);
+        try { log('picker: asset', String(res.assetIdentifier() || '')); } catch (e) { }
+      }
+    } else log('picker: nothing was picked');
+  } catch (e) { log('picker: reading the choice:', e); }
+  if (picker && !pickerObj) pickerObj = picker;
+  closePicker();
+  if (name) {
+    const p = findVideoByName(name);
+    if (p) { saveVideoPath(p); log('picker: the video is', p); }
+    else log('picker: no video named', name, 'in the Photos folder');
+  }
+  apply();
+}
+// the fallback delegate's path: the results are read out of the echoed -[NSUserDefaults setObject:forKey:]
+function picked(inv) {
   caught = null; catching = true;
   try {
     const d = defaultsObject();
@@ -361,32 +429,8 @@ function picked(inv) {
     }
     if (catching) { catching = false; log('picker: the hook did not see the choice'); }
   } catch (e) { catching = false; log('picker: sending the choice to the hook:', e); }
-  let results = caught; caught = null;
-  try {
-    if (results && results.length !== undefined) {
-      const n = Number(results.length);
-      log('picker: results', n);
-      if (n > 0) {
-        const res = results[0];
-        if (res) {
-          try {
-            const prov = res.itemProvider();
-            try { name = String(prov.suggestedName() || ''); } catch (e) { say('suggested', 'picker: suggestedName:', e); }
-          } catch (e) { say('provider', 'picker: itemProvider:', e); }
-          log('picker: name', name);
-          try { log('picker: asset', String(res.assetIdentifier() || '')); } catch (e) { }
-        }
-      } else log('picker: nothing was picked');
-    } else if (results) log('picker: the results are not a list:', clsName(results));
-    else log('picker: no results came back');
-  } catch (e) { log('picker: reading the choice:', e); }
-  closePicker();
-  if (name) {
-    const p = findVideoByName(name);
-    if (p) { saveVideoPath(p); log('picker: the video is', p); }
-    else log('picker: no video named', name, 'in the Photos folder');
-  }
-  apply();
+  const results = caught; caught = null;
+  onPicked(null, results);
 }
 // an object of a class SpringBoard hardly uses, dressed up as the picker's delegate
 function delegateFor() {
@@ -420,13 +464,51 @@ function delegateFor() {
   }
   return null;
 }
+// A class of the tweak's own in SpringBoard, for the engines that make one (jinsb 2.6 and later: newClass). The
+// picker asks its delegate for picker:didFinishPicking:, and the hook on that method gets the picker and its
+// results as they are; the fallback above is for the engines that cannot hook those methods from inside.
+let ownDelegateClass = null;
+function ownDelegate() {
+  if (delegateObj) return delegateObj;
+  if (typeof newClass !== 'function') return null;
+  try {
+    const c = newClass('VWPickerDelegate', 'NSObject', {
+      'picker:didFinishPicking:': ['v24@0:8@16', (self, orig, picker, results) => {
+        try { onPicked(picker, results); } catch (e) { log('picker: choice:', e); }
+      }]
+    });
+    if (!c) return null;
+    const o = c.alloc().init();
+    if (!o) return null;
+    ownDelegateClass = c; delegateObj = o;
+    log('picker: the delegate is a class of the tweak');
+    return o;
+  } catch (e) { log('picker: own delegate:', e); return null; }
+}
+// the scene of SpringBoard's own interface: the one an application window belongs to (the engine's tweaks do it so)
+function appScene() {
+  try { const s = cls('UIApplication').sharedApplication().windowSceneManager().activeDisplayWindowScene(); if (s) return s; } catch (e) { }
+  try {
+    const app = cls('UIApplication').sharedApplication();
+    let best = null, most = -1;
+    for (const s of app.connectedScenes().allObjects()) {
+      if (!s || !s.isKindOfClass_(cls('UIWindowScene'))) continue;
+      let n = 0;
+      try { if (s.activationState() === 0) n += 1; } catch (e) { }
+      try { if (String(s.session().role()) === 'UIWindowSceneSessionRoleApplication') n += 2; } catch (e) { }
+      if (n > most) { most = n; best = s; }
+    }
+    return best;
+  } catch (e) { log('picker: scenes:', e); return null; }
+}
 function pickerHost() {
   if (pickerVC) return pickerVC;
-  let scene = null;
-  for (const w of allWindows()) { try { scene = w.windowScene(); } catch (e) { } if (scene) break; }
+  let scene = appScene();
+  if (!scene) { for (const w of windowList()) { try { scene = w.windowScene(); } catch (e) { } if (scene) break; } }
   try {
     const vc = cls('UIViewController').alloc().init();
-    const win = scene ? cls('UIWindow').alloc().initWithWindowScene_(scene) : cls('UIWindow').alloc().initWithFrame_(cls('UIScreen').mainScreen().bounds());
+    const empty = cls('UIWindow').alloc();
+    const win = scene ? empty.initWithWindowScene_(scene) : empty.initWithFrame_(cls('UIScreen').mainScreen().bounds());
     if (!win) return null;
     try { win.setWindowLevel_(5000); } catch (e) { }
     win.setRootViewController_(vc);
@@ -442,9 +524,9 @@ function presentPicker() {
   if (!on) { log('picker: the tweak is off'); return; }
   if (!ensurePhotosUI()) { say('nophotosui', 'picker: PhotosUI is not in SpringBoard'); return; }
   log('picker: PhotosUI is there');
-  const d = delegateFor(); if (!d) { say('nodelegate', 'picker: no class could act as the delegate'); return; }
+  const d = ownDelegate() || delegateFor(); if (!d) { say('nodelegate', 'picker: no class could act as the delegate'); return; }
   log('picker: delegate is', clsName(d));
-  if (!installEcho()) say('noecho', 'picker: the choice cannot be read back');
+  if (!ownDelegateClass && !installEcho()) say('noecho', 'picker: the choice cannot be read back');
   let picker = null;
   try {
     const cfg = cls('PHPickerConfiguration').alloc().init();
@@ -476,7 +558,7 @@ function dumpTree(v, depth, maxDepth, budget) {
   for (const k of kids) dumpTree(k, depth + 1, maxDepth, budget);
 }
 function dump() {
-  const wins = allWindows();
+  const wins = windowList();
   log('tree:', wins.length, 'window(s)');
   for (const w of wins) {
     let lvl = '', hid = '', fr = null;
@@ -494,6 +576,11 @@ function dump() {
 }
 
 // ---------------- apply ----------------
+function ensureAV() {
+  if (cls('AVPlayer') && cls('AVPlayerLayer')) return true;
+  try { cls('NSBundle').bundleWithPath_('/System/Library/Frameworks/AVFoundation.framework').load(); } catch (e) { say('avload', 'AVFoundation:', e); }
+  return !!(cls('AVPlayer') && cls('AVPlayerLayer'));
+}
 function apply() {
   if (!on) { teardown(); return; }
   const source = String(pref('source') || LINK);
@@ -504,7 +591,7 @@ function apply() {
     teardown();
     return;
   }
-  if (!cls('AVPlayer') || !cls('AVPlayerLayer')) {
+  if (!ensureAV()) {
     say('noav', 'AVPlayer / AVPlayerLayer are not loaded in SpringBoard: no video can play');
     return;
   }
