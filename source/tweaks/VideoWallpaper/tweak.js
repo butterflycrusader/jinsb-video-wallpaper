@@ -149,9 +149,9 @@ function placeHome(slot, anchor, win) {
   for (let i = 0; i < 16 && cur; i++) {
     let parent = null; try { parent = cur.superview(); } catch (e) { }
     const beside = parent ? wallpaperBehind(parent, cur, screen) : null;      // a wallpaper the home screen stands above
-    if (beside) { parent.insertSubview_aboveSubview_(slot.view, beside); slot.follow = beside; slot.followBounds = false; return 'above ' + clsName(beside); }
+    if (beside) { parent.insertSubview_aboveSubview_(slot.view, beside); slot.follow = beside; slot.followTransform = true; return 'above ' + clsName(beside); }
     const inside = wallpaperBehind(cur, null, screen);                       // a wallpaper of its own (inside the home screen)
-    if (inside) { cur.insertSubview_aboveSubview_(slot.view, inside); slot.follow = inside; slot.followBounds = false; return 'above ' + clsName(inside); }
+    if (inside) { cur.insertSubview_aboveSubview_(slot.view, inside); slot.follow = inside; slot.followTransform = true; return 'above ' + clsName(inside); }
     if (!parent) break;
     cur = parent;
   }
@@ -184,10 +184,30 @@ function frameDiffers(a, b) {
   return Math.abs(a[0] - b[0]) > 0.5 || Math.abs(a[1] - b[1]) > 0.5 ||
          Math.abs(a[2] - b[2]) > 0.5 || Math.abs(a[3] - b[3]) > 0.5;
 }
+// Copy the wallpaper's bounds, center and transform rather than its frame: on the Duo's inner display SpringBoard
+// rotates that view, and a frame alone leaves the video sideways. Bounds and center keep the layer upright in it.
 function fitSlot(s) {
+  try {
+    if (s.followTransform) {
+      const b = s.follow.bounds(), c = s.follow.center(), t = s.follow.transform();
+      if (b && b[2] > 1 && b[3] > 1 && c && t && t.length >= 6) {
+        const changed = frameDiffers(s.frame, [0, 0, b[2], b[3]]) || frameDiffers(s.center, c) ||
+                        !s.transform || s.transform.some((v, i) => Math.abs(v - t[i]) > 0.0001);
+        if (changed) {
+          s.frame = [0, 0, b[2], b[3]]; s.center = c; s.transform = t.slice();
+          try { s.view.setBounds_([0, 0, b[2], b[3]]); } catch (e) { }
+          try { s.view.setCenter_(c); } catch (e) { }
+          try { s.view.setTransform_(t); } catch (e) { say('transform', 'setTransform:', err(e)); }
+          try { s.layer.setFrame_([0, 0, b[2], b[3]]); } catch (e) { }
+          try { s.dim.setFrame_([0, 0, b[2], b[3]]); } catch (e) { }
+        }
+        return;
+      }
+    }
+  } catch (e) { }
   const b = slotFrame(s);
   if (!frameDiffers(s.frame, b)) return;
-  s.frame = b;
+  s.frame = b; s.center = null; s.transform = null;
   try { s.view.setFrame_(b); } catch (e) { }
   try { s.layer.setFrame_([0, 0, b[2], b[3]]); } catch (e) { }
   try { s.dim.setFrame_([0, 0, b[2], b[3]]); } catch (e) { }
@@ -299,7 +319,8 @@ function makeSlot(t) {
   dim.setBackgroundColor_(cls('UIColor').blackColor());
   view.addSubview_(dim);
   return { kind: t.kind, win: t.win, anchor: t.anchor, view: view, layer: layer, dim: dim, player: null,
-           placed: null, said: null, lastStatus: -1, follow: null, followBounds: false, frame: null, dimValue: -1, fit: null };
+           placed: null, said: null, lastStatus: -1, follow: null, followBounds: false, followTransform: false,
+           frame: null, center: null, transform: null, dimValue: -1, fit: null };
 }
 function attached(s) { try { return !!s.view.superview(); } catch (e) { return false; } }
 

@@ -26,8 +26,8 @@ tweak) and commits that, which is what the app reads.
 
 - **Home Screen**: the video view is put right above SpringBoard's wallpaper view, found as a view near the home
   screen whose class name has `Wallpaper` or `Poster` in it and that covers the screen. When no such view is found,
-  the video goes directly behind the home screen (behind the view that holds the icons). Its frame follows that
-  wallpaper or container as the display turns, so it stays upright on both Duo screens. One video view and player are
+  the video goes directly behind the home screen (behind the view that holds the icons). It copies the wallpaper's
+  bounds, center and rotation, so it stays upright on the Duo's rotated inner screen. One video view and player are
   kept per screen instead of being recreated as SpringBoard is scanned.
 - **Lock Screen**: the video goes into SpringBoard's wallpaper window, the window at a negative window level below
   the lock screen's own views (or named `...SecureWindow`), in front of the wallpaper. The window is looked for both
