@@ -33,8 +33,10 @@ tweak) and commits that, which is what the app reads.
   SpringBoard (the resident engine), where the class method's list can hold plain copies.
 - **The photos picker**: the only way a video is chosen. Tapping `Show the Photos picker` in the settings (or the
   first time the tweak runs with no video remembered) shows the Apple photos picker (`PHPickerViewController`,
-  videos only). With jinsb 2.6 or later the script runs inside SpringBoard and makes a small class of its own there
-  (`newClass`); its `picker:didFinishPicking:` is a hook and receives the picker and its results as they are. In the
+  videos only). With jinsb 2.6 or later the script runs inside SpringBoard and makes a small class of its own there;
+  its `picker:didFinishPicking:` is a hook and receives the picker and its results as they are. If `newClass` cannot
+  find its zero-return method on this iOS build, the tweak uses the resident engine's runtime tools instead: its
+  forwarding capture block is the method's code, and the hook is installed before the class is registered. In the
   older engine, where a script cannot make a delegate class, the delegate is an object of a class SpringBoard hardly
   uses, hooked in `respondsToSelector:`, `methodSignatureForSelector:` and `forwardInvocation:`; a script cannot read
   the arguments of the NSInvocation the picker's choice arrives in, so that invocation is sent on, as
