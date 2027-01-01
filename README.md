@@ -44,7 +44,8 @@ tweak) and commits that, which is what the app reads.
   an object of a class SpringBoard hardly uses, hooked in `respondsToSelector:`, `methodSignatureForSelector:` and
   `forwardInvocation:`; a script cannot read the arguments of the NSInvocation the picker's choice arrives in, so
   that invocation is sent on, as `-[NSUserDefaults setObject:forKey:]`, to SpringBoard's user defaults, where a hook
-  on that method hands its two objects to the script.
+  on that method hands its two objects to the script. The picker's own window sits above everything, so it is
+  hidden as soon as the picker closes; left up it takes every touch on that display.
 - **The picked video**: the picker's `suggestedName` is only a temporary identifier, not the video's file name. The
   tweak resolves the picked Photos asset (`PHAsset`) from the asset identifier and takes its original video file
   path (or a resource's file URL); if no direct path is available, it reads the asset's original file name and finds

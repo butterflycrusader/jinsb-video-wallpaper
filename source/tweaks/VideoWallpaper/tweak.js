@@ -35,7 +35,7 @@ let on = true;
 let targets = [], scannedAt = 0, dirty = true;
 let slots = [], playerKey = null, debugWas = false;
 let chosenPath = null, chosenRead = false;
-let pickerUp = false, pickerObj = null, pickerWindow = null, pickerVC = null;
+let pickerUp = false, pickerObj = null, pickerWindow = null, pickerVC = null, oldPicker = null;
 let delegateObj = null, delegateTried = '', rechooseWas = false, autoPickerDone = false;
 let sbSig = null, sbURLClass = null;
 let echoOn = false, echoTried = false, catching = false, caught = null;
@@ -396,7 +396,13 @@ function installEcho() {
 }
 function closePicker() {
   if (pickerObj) { try { pickerObj.dismissViewControllerAnimated_completion_(true, null); } catch (e) { say('dismiss', 'picker: dismiss:', err(e)); } }
-  pickerUp = false;
+  // The window the picker was shown in sits above every other window; left visible and empty it swallows every
+  // touch on the display it was made for. Hide it, and keep it (and the picker) a while so the dismissal can finish.
+  if (pickerWindow) {
+    try { pickerWindow.setHidden_(true); } catch (e) { say('hidehost', 'picker: hide host:', err(e)); }
+    oldPicker = { win: pickerWindow, vc: pickerVC, picker: pickerObj };
+  }
+  pickerUp = false; pickerObj = null; pickerWindow = null; pickerVC = null;
 }
 function listCount(a) {
   if (!a) return 0;
@@ -638,6 +644,7 @@ function pickerHost() {
   let scene = appScene();
   if (!scene) { for (const w of windowList()) { try { scene = w.windowScene(); } catch (e) { } if (scene) break; } }
   try {
+    oldPicker = null;                 // the last picker's window has long finished dismissing
     const vc = cls('UIViewController').alloc().init();
     const empty = cls('UIWindow').alloc();
     const win = scene ? empty.initWithWindowScene_(scene) : empty.initWithFrame_(cls('UIScreen').mainScreen().bounds());
